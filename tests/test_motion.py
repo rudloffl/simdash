@@ -141,8 +141,8 @@ def test_link_talks_the_firmware_protocol(monkeypatch):
     time.sleep(0.05)
     stop.set()
     assert st["connected"] and st["armed"] and st["firmware"] == "6DOF 2 ch=6", st
-    # park and home first, then the frames, and O when disarmed
-    assert got[:4] == ["H", "A", "P 1500 1500 1500 1500 1500 1500", "S 1500 1500 1500 1500 1500 1500"], got
+    # the ring's idle setting on connect, then park and home first, then the frames, and O when disarmed
+    assert got[:5] == ["H", "C color 100", "A", "P 1500 1500 1500 1500 1500 1500", "S 1500 1500 1500 1500 1500 1500"], got
     assert "S 1500 1510 1520 1530 1540 1550" in got and got[-1] == "O"
 
 

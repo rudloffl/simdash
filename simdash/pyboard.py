@@ -71,12 +71,19 @@ class Board:
 
     def __enter__(self):
         self.fd = _open(self.port)
-        _write(self.fd, b"O\n")            # the firmware lets go of the servos first
-        time.sleep(0.1)
-        _write(self.fd, b"\r\x03\x03")     # stop main.py
-        _drain(self.fd)
-        _write(self.fd, b"\r\x01")         # raw REPL
-        _read_until(self.fd, b"raw REPL; CTRL-B to exit\r\n>", 3)
+        try:
+            _write(self.fd, b"O\n")            # the firmware lets go of the servos first
+            time.sleep(0.1)
+            _write(self.fd, b"\r\x03\x03")     # stop main.py
+            _drain(self.fd)
+            _write(self.fd, b"\r\x01")         # raw REPL
+            _read_until(self.fd, b"raw REPL; CTRL-B to exit\r\n>", 3)
+        except BaseException:
+            # __exit__ doesn't run when __enter__ fails: close here, or the port stays held (the board then
+            # comes back from its watchdog reset as the next ttyACM)
+            os.close(self.fd)
+            self.fd = None
+            raise
         return self
 
     def exec(self, code, timeout=30):

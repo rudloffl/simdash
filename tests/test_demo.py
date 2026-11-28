@@ -380,3 +380,71 @@ def test_bad_c_is_ignored():
     assert fw.ring_palette == "color" and fw.ring_bright == 100
     fw.feed(b"C red x\n")                    # not a number
     assert fw.ring_palette == "color" and fw.ring_bright == 100
+
+
+class FakeOled:
+    def __init__(self):
+        self.pages, self.idles = {}, []
+
+    def page(self, p, data):
+        if not 0 <= p < 8 or len(data) != 128:
+            raise ValueError("bad page")
+        self.pages[p] = bytes(data)
+
+    def idle(self, lines):
+        self.idles.append(list(lines))
+
+
+def make_fw_oled(data=None):
+    fw, board, *rest = make_fw(data)
+    fw.oled = FakeOled()
+    return fw, board
+
+
+def test_d_copies_a_page_to_the_oled_and_moves_nothing():
+    import base64
+    _, _, data, _ = _export()
+    fw, board = make_fw_oled(data)
+    run(fw, 4000)
+    assert fw.mode == "demo"
+    page = bytes(range(128))
+    fw.feed(b"D 3 " + base64.b64encode(page) + b"\n")
+    assert fw.oled.pages == {3: page}
+    assert fw.mode == "demo"                                           # a display update, like L: the demo plays on
+    fw.feed(b"D 9 " + base64.b64encode(page) + b"\n")                 # out of range, short, not base64: ignored
+    fw.feed(b"D 1 " + base64.b64encode(page[:10]) + b"\n")
+    fw.feed(b"D 2 !!!\n")
+    assert list(fw.oled.pages) == [3]
+
+
+def test_a_whole_screen_of_d_lines_fits_the_line_buffer():
+    import base64
+    fw, board = make_fw_oled()
+    blob = b"".join(b"D %d %s\n" % (p, base64.b64encode(bytes([p]) * 128)) for p in range(8))
+    for i in range(0, len(blob), 256):                                 # main.py reads 256 bytes at a time
+        fw.feed(blob[i:i + 256])
+    assert sorted(fw.oled.pages) == list(range(8)) and fw.oled.pages[7] == bytes([7]) * 128
+
+
+def test_hello_says_oled_when_one_is_wired():
+    fw, board = make_fw_oled()
+    said = []
+    fw.write = said.append
+    fw.command("H")
+    assert said[-1] == "6DOF %s ch=6 oled=128x64\n" % board6.VERSION
+
+
+def test_oled_shows_the_board_idle_text_until_simdash_draws_then_again_when_quiet():
+    import base64
+    fw, board = make_fw_oled()
+    run(fw, 100)
+    assert fw.oled.idles and "waiting for" in fw.oled.idles[-1]
+    n = len(fw.oled.idles)
+    run(fw, 2500)
+    assert len(fw.oled.idles) in (n + 2, n + 3)                        # redrawn about once a second
+    fw.feed(b"D 0 " + base64.b64encode(bytes(128)) + b"\n")
+    n = len(fw.oled.idles)
+    run(fw, fw6.DISPLAY_TIMEOUT_MS - 100)
+    assert len(fw.oled.idles) == n                                     # simdash's screen stays up
+    run(fw, 300)
+    assert "simdash quiet" in fw.oled.idles[-1]

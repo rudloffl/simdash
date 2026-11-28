@@ -54,7 +54,7 @@ glide to park after 1000 ms of silence over 1000 ms then limp; a tick takes unde
 into `main.py` and the handshake from simdash.
 `main.py` owns the USB serial port, so the REPL is busy: mpremote breaks in with Ctrl-C when it connects.
 
-## Protocol (version 8)
+## Protocol (version 9)
 
 Text lines over the USB serial port (no binary, so a stray byte can't look like Ctrl-C):
 
@@ -65,7 +65,8 @@ Text lines over the USB serial port (no binary, so a stray byte can't look like 
 | `O` | Let go: every output off, servos limp. |
 | `L r0 g0 b0 … r11 g11 b11` | The ring's 12 pixels (0–255 each), only if one is wired (version 7+): a display update, doesn't touch the servos, the demo or the latch. |
 | `C palette bright` | The ring's idle animation when nothing is driving it: `palette` is `color` or `red`, `bright` 0–100 % (version 8+). Doesn't touch the servos, the demo, the latch, or the ring while an `L` is still fresh. |
-| `H` | Hello: replies `6DOF 8 ch=6`, plus ` pca=missing` without a PCA9685, ` leds=12` with a ring wired, and ` latched` after a USR stop. |
+| `D page data` | One page of the OLED (version 9+): `page` 0–7 (8 pixel rows each), `data` its 128 bytes in base64 (a byte = 8 pixels down, lowest bit on top). A display update like `L`: doesn't touch the servos, the demo or the latch. No `D` for 5 s: the board shows its own text (its state, waiting for simdash). |
+| `H` | Hello: replies `6DOF 9 ch=6`, plus ` pca=missing` without a PCA9685, ` leds=12` with a ring wired, ` oled=128x64` with the OLED on, and ` latched` after a USR stop. |
 | `A` | Clear the USR stop latch (simdash sends it when you arm the servos in the tab). |
 | `Q` | State report, answered in any mode and changing nothing (not even a playing demo): `STATE ver=8 mode=pc board=limp latched=0 error=0 pca=1 demo=1 played=0 clock=… ticks=… loops=… ms=… reset=power wdt=2000`. simdash's System tab shows it (Desk 6DOF card) with the loop and output rates from two reports. |
 
@@ -107,6 +108,24 @@ almost-nothing) with a two-pixel fading tail either side of the dot, and a rotat
 instead of the rainbow when idle. `ring_brightness` (0–1) dims either palette, both the live `L` data and the
 board's own idle animation. simdash sends the current palette and brightness as a `C` line on every connect
 (so a fresh board always matches the setting) and again whenever either changes while already connected.
+
+## The OLED (version 9)
+
+A 2.42″ SSD1309 (128×64, 1 bit), on software SPI (SCK Y6, data Y7, RES Y3, DC Y4, CS Y5: see hardware.md);
+`OLED = True` in `main.py`, which leaves the status ring off (its SPI2 would take Y6). The board only copies
+bytes: simdash (`simdash/oled.py`) draws every screen and sends the pages that changed, at most 10 times a
+second, plus the whole screen every 2 s (a board that restarted catches up). It connects for that without
+arming: the hello and `D` lines only, the servos stay limp until you arm them.
+
+- **On track** (AMS2 recording): mockup 08, four corners: gear, position (of how many), lap (of how many),
+  and the delta to your best valid lap on this track layout with this car (any day), at the same lap distance.
+- **Otherwise**: what simdash is waiting for (no race, paused, AMS2's state).
+- **simdash quiet** (or not running): the board's own lines of text (MicroPython's 8×8 font), its mode and
+  servo state.
+
+The fonts are bitmaps of the mockups' DejaVu fonts (`simdash/oled_font.py`, from
+`docs/6dof/oled-mockups/make_font.py`), so simdash needs no Pillow. Upside down on your module: swap `0xA1,
+0xC8` for `0xA0, 0xC0` in `oled.py`'s `INIT`.
 
 ## SD card (version 6)
 

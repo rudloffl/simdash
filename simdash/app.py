@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import edges, felt, genie, haptics, leds, link, motion, presets, replay, shakers, slim, store, system
+from . import edges, felt, genie, haptics, leds, link, motion, oled, presets, replay, shakers, slim, store, system
 from .pcars2 import SURFACE, TERRAINS
 from .recorder import Recorder
 
@@ -103,12 +103,20 @@ def create_app(recorder=None):
                     logging.getLogger("simdash").exception("storage: slim/compress failed")
             await asyncio.sleep(3600)
 
+    # the desk 6DOF's OLED: only for simdash's own recorder (a test's fake one never opens the board's port)
+    display = (oled.Display(rec, motion.link, motion.enabled, motion.player.screen_state, motion.demo_screen_state)
+               if recorder is None else None)
+
     @asynccontextmanager
     async def lifespan(app):
         rec.start()
+        if display:
+            display.start()
         storage_task = asyncio.create_task(storage_loop())
         yield
         storage_task.cancel()
+        if display:
+            display.stop()
         rec.stop()
         await asyncio.to_thread(rec.join, 5)
 
@@ -636,6 +644,7 @@ def create_app(recorder=None):
             r = motion.solve(body.get("pose") or {}, s)
         except (TypeError, ValueError) as e:
             raise HTTPException(400, str(e))
+        motion.note_demo(body.get("demo"), r)   # a demo playing in the tab: the OLED shows it
         if r["ok"] and not motion.player.playing:
             motion.link.send(r["pulse"])
         r["link"] = motion.link.status()
@@ -653,6 +662,7 @@ def create_app(recorder=None):
             r = motion.solve_servos(body.get("offsets") or [0] * 6, s, body.get("guess"))
         except (TypeError, ValueError) as e:
             raise HTTPException(400, str(e))
+        motion.note_demo(body.get("demo"), r)
         if r["ok"] and not motion.player.playing:
             motion.link.send(r["pulse"])
         r["link"] = motion.link.status()

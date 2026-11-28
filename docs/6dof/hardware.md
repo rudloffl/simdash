@@ -9,7 +9,7 @@
 | 6 × MG90 metal-gear micro servo | on order | ~2 kg·cm at 4.8 V, ~0.1 s/60°, ~180° travel, 3-pin plug (brown GND, red V+, orange signal). Analog: 50 Hz. Pulses kept within 800–2200 µs (end stops near 600 / 2400). Calibrated per servo in the tab: level, +45°, −45° against a printed 45° gauge. |
 | PCA9685 16-channel PWM board | yes | I2C address 0x40 by default. Logic VCC 3.3 V from the pyboard, servo power on the V+ screw terminal. |
 | pyboard v1.1 (MicroPython) | yes | USB serial to the PC; I2C 1 on X9/X10. |
-| 2.42″ OLED, SSD1309, 128×64, SPI (7 pins) | yes | Planned: race stats while driving (not in the firmware yet). On SPI2 (Y side), 3.3 V logic; monochrome, so the whole screen is a 1 kB buffer sent in about 1 ms. Its SDA moves to Y7 (was Y8, now the status ring's) to make room for the ring below. |
+| 2.42″ OLED, SSD1309, 128×64, SPI (7 pins) | wired | Race screen while driving (firmware 9: gear, position, lap, delta to your best lap; mockup 08), simdash draws it. Data on Y7 through software SPI (the SPI2 hardware can't send on Y7), 3.3 V logic. `OLED = True` in `main.py` turns the status ring off: its SPI2 would take Y6 from the OLED. |
 | micro-SD card | planned | In the pyboard's own slot. Firmware 6 mounts it at `/sd` (and `SKIPSD` keeps the board from booting off it): whole-race demos, later the track map for the display. |
 | WS2812B RGB LED ring, 12 pixels, 5 V | yes | Behind a 1 mm red printed diffuser: set `ring_palette` to `red` in the tab (red channel only, see firmware.md). Status ring: the car's acceleration direction and size while a course plays, a rotating comet (or rainbow in the `color` palette) otherwise (firmware 7/8, `ring.py`). Single data-in pin, daisy-chained internally; needs real hardware to confirm the timing (see firmware.md). |
 | 330 Ω resistor | to get | In series on the ring's DIN, close to the ring: the usual WS2812 protection against a noisy first pixel. |
@@ -39,7 +39,7 @@ Budget beyond what's on hand: roughly €20–30 (supply, capacitor, rod ends, r
 | supply **−** | PCA9685 **GND** terminal | servo ground (the board joins it to the logic GND) |
 | PCA9685 channels **0–5** | servos **0–5** | servo k = PCA9685 channel k, numbered as in the tab |
 
-The status ring, on the pyboard's SPI2 (the OLED's pins, see below, since it isn't wired yet):
+The status ring, on the pyboard's SPI2 (only with `OLED = False` in `main.py`: the OLED below uses Y6 too):
 
 | From | To | Why |
 |---|---|---|
@@ -54,14 +54,14 @@ clears 0.7 × 4.3 V ≈ 3 V comfortably) — cheap, but the ring runs a little d
 that still reads 3.3 V as a clean high) between Y8 and the resistor, feeding it from the ring's own 5 V — no
 brightness lost, one more part.
 
-The OLED (planned, the firmware doesn't drive it yet), on the pyboard's SPI2, away from the PCA9685's pins:
+The OLED (firmware 9, `oled.py`), on the Y side, away from the PCA9685's pins:
 
 | OLED pin | pyboard | Why |
 |---|---|---|
 | **GND** | **GND** | ground |
 | **VCC** | **3V3** | power (~20–50 mA). Chosen over the servo supply's 5 V (the module's regulator would take it): the servos' current spikes can reset the display mid-race, the 3V3 is clean and the display goes on and off with the board |
 | **SCK** (D0) | **Y6** (SCK2) | SPI clock |
-| **SDA** (D1) | **Y7** (MISO2, repurposed) | SPI data (the pin is called SDA on the module, but it is SPI here). Was planned for Y8, now the ring's data line: a free pin (bit-banged or another SPI) is needed here once the OLED is actually wired |
+| **SDA** (D1) | **Y7** | SPI data (the pin is called SDA on the module, but it is SPI here). Y7 is SPI2's MISO, an input for the SPI hardware, so the firmware drives the OLED through software SPI on Y6/Y7 (a full screen in a few ms; simdash only sends the rows that changed). Moving it to Y8 (MOSI2) would allow hardware SPI, but Y8 is the ring's data line |
 | **RES** | **Y3** | reset (the SSD1309 needs a reset pulse at start-up) |
 | **DC** | **Y4** | data / command |
 | **CS** | **Y5** | chip select |

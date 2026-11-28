@@ -2,7 +2,7 @@
 
 The logic is in board.py (pulses: clamp, slew limit, park, glide), demo.py (the standalone demo file) and
 fw.py (PC control, demo mode, USR switch, LEDs); this file only wires them to the hardware.
-Copy main.py, fw.py, board.py, demo.py, ring.py and pca9685.py to the board.
+Copy main.py, fw.py, board.py, demo.py, ring.py, oled.py and pca9685.py to the board.
 
 LEDs: blue = demo playing, green = the PC driving, green flash every 2 s = on a PC, waiting for simdash
 (servos limp), yellow = gliding to park. Red only for a problem: blinking 1 Hz = limp with no PC, 5 Hz = no
@@ -29,6 +29,7 @@ from machine import I2C, Pin
 from board import Board
 from fw import Firmware
 from pca9685 import PCA9685
+from oled import Oled
 from ring import Ring
 
 FIRST_CHANNEL = 0               # servos 0-5 on PCA9685 channels FIRST_CHANNEL.. FIRST_CHANNEL+5
@@ -39,6 +40,9 @@ FREQ = 50                       # Hz; analog MG90 servos want ~50 Hz
 OSC = 25000000                  # PCA9685 clock; trim if a 1500 µs pulse measures off (scope / servo tester)
 WDT_MS = 2000                   # the timed loop stuck this long: reset (servos limp)
 WDT_REPL_MS = 30000             # after Ctrl-C (REPL, a copy from the PC)
+OLED = True                     # the 2.42" SSD1309 is wired (software SPI: SCK Y6, data Y7, RES Y3, DC Y4, CS Y5).
+                                # The status ring then stays off: its SPI2 would take Y6 (SCK2) from the OLED
+OLED_BAUD = 4000000             # software SPI: as fast as the interpreter's bit-banging goes
 
 USB_DCFG = 0x50000800             # STM32F405 USB OTG FS device config: bits 4-10 = the address the host gave
 
@@ -75,11 +79,23 @@ try:
 except OSError:
     pca = None                     # not wired / not powered: answer the PC, never drive anything
 
-# status ring (optional): SPI2 on Y8 (MOSI2) only, bit-banged through the SPI hardware (ring.py); the OLED
-# is only planned, not wired, so this is free for now. Nothing to detect: writing to an unplugged ring is
-# harmless, so it's always set up.
-spi2 = machine.SPI(2, baudrate=3200000, polarity=0, phase=0, firstbit=machine.SPI.MSB)
-ring = Ring(spi2.write)
+oled = ring = None
+if OLED:
+    # software SPI: the OLED's data line is on Y7 (MISO2), which the SPI2 hardware can't send on. MISO isn't
+    # used (the display never answers) but old MicroPython wants one: Y8, the ring's pin, read only
+    pins = dict(sck=Pin("Y6"), mosi=Pin("Y7"), miso=Pin("Y8", Pin.IN))
+    try:
+        from machine import SoftSPI          # MicroPython 1.14+
+        spi = SoftSPI(baudrate=OLED_BAUD, polarity=0, phase=0, **pins)
+    except ImportError:
+        spi = machine.SPI(-1, baudrate=OLED_BAUD, polarity=0, phase=0, **pins)
+    oled = Oled(spi.write, Pin("Y4", Pin.OUT), Pin("Y5", Pin.OUT), Pin("Y3", Pin.OUT), utime.sleep_ms)
+    oled.init()
+else:
+    # status ring: SPI2 on Y8 (MOSI2) only, bit-banged through the SPI hardware (ring.py). Nothing to detect:
+    # writing to an unplugged ring is harmless, so it's always set up.
+    spi2 = machine.SPI(2, baudrate=3200000, polarity=0, phase=0, firstbit=machine.SPI.MSB)
+    ring = Ring(spi2.write)
 
 
 class Out:
@@ -105,7 +121,7 @@ usb = pyb.USB_VCP()
 sw = pyb.Switch()
 fw = Firmware(board, usb.write, (pyb.LED(1), pyb.LED(2), pyb.LED(3), pyb.LED(4)), sw, open, exists,
               pca_ok=pca is not None, autoplay=RESET != "watchdog",   # it froze: stay limp, no demo
-              host=on_a_pc, ring=ring)                                # on a PC: only what simdash sends
+              host=on_a_pc, ring=ring, oled=oled)                     # on a PC: only what simdash sends
 
 loops = 0
 fw.stats = lambda: " loops=%d ms=%d reset=%s wdt=%d sd=%d" % (loops, utime.ticks_ms(), RESET, WDT_MS, SD)

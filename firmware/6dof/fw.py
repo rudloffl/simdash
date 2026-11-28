@@ -12,10 +12,17 @@ feed() with what arrives on USB and step() with the milliseconds since the last 
 - USR short press: stop the demo and go limp, latched (no demo, no S/P from the PC) until the next power
   cycle or an A line from the PC. USR long press (LONG_MS): play the demo again from the start.
 - Q: a one-line state report (STATE mode=... board=... ticks=...), answered in any mode, changing nothing.
+- The OLED (if wired): a D line copies one 128-byte page (base64) simdash drew to the display. No D for
+  DISPLAY_TIMEOUT_MS: the board shows its own few lines of text instead (state, waiting for simdash).
 - The ring (if wired): an L line sets its 12 pixels (simdash's acceleration G-meter, while playing a
   course); RING_TIMEOUT_MS after the last one, it free-runs a rainbow (or, with a C line, a red comet)
   instead -- no PC needed, same idea as the standalone demo. C also sets its brightness.
 """
+
+try:
+    from ubinascii import a2b_base64
+except ImportError:          # CPython (tests)
+    from binascii import a2b_base64
 
 from board import VERSION
 from demo import DemoError, DemoPlayer
@@ -27,14 +34,20 @@ HOLD_MS = 5000
 LONG_MS = 1500
 RING_TIMEOUT_MS = 500   # no L this long: the ring reverts to its own rainbow
 DEMO_PATHS = ("/sd/demo.bin", "/flash/demo.bin")
+DISPLAY_TIMEOUT_MS = 5000   # no D this long: the OLED shows the board's own idle text
+IDLE_EVERY_MS = 1000        # the idle text is redrawn this often (1 kB over software SPI: a few ms)
+LINE_MAX = 400              # a D line is ~180 bytes
 
 
 class Firmware:
     def __init__(self, board, write, leds, switch, open_file, exists, pca_ok=True, autoplay=True, host=None,
-                 ring=None):
+                 ring=None, oled=None):
         self.board, self.write, self.switch = board, write, switch
         self.red, self.green, self.yellow, self.blue = leds
         self.ring = ring
+        self.oled = oled
+        self.screen_since = None      # clock of the last D line
+        self.idle_at = None           # clock the idle text was last drawn
         self.ring_rgb = None
         self.ring_since = None
         self.ring_palette = "color"   # which idle animation to free-run: "color" (rainbow) or "red" (comet)
@@ -71,7 +84,7 @@ class Firmware:
                 self.command(cmd.strip().decode())
             except (ValueError, UnicodeError):
                 pass
-        if len(self.line) > 200:
+        if len(self.line) > LINE_MAX:
             self.line = b""
 
     def command(self, text):
@@ -86,6 +99,14 @@ class Firmware:
                     self.ring_rgb = [max(0, min(255, int(v))) for v in parts[1:]]
                     self.ring_since = self.clock
                 except ValueError:
+                    pass
+            return
+        if op == "D":             # an OLED page from simdash: a display update like L, changes nothing else
+            if self.oled and len(parts) == 3:
+                try:
+                    self.oled.page(int(parts[1]), a2b_base64(parts[2]))
+                    self.screen_since = self.clock
+                except (ValueError, IndexError):
                     pass
             return
         if op == "C":             # which idle animation the ring free-runs when quiet, and how bright
@@ -106,9 +127,11 @@ class Firmware:
             return
         reply = self.board.line(text, self.clock)
         if reply:
-            tags = (("" if self.pca_ok else " pca=missing") + (" latched" if self.latched else "")
-                    + (" leds=%d" % self.ring.n if self.ring else ""))
-            self.write(reply.replace("\n", tags + "\n"))
+            self.write(reply.replace("\n", self._tags() + "\n"))
+
+    def _tags(self):
+        return (("" if self.pca_ok else " pca=missing") + (" latched" if self.latched else "")
+                + (" leds=%d" % self.ring.n if self.ring else "") + (" oled=128x64" if self.oled else ""))
 
     def report(self):
         """One line: STATE key=value ... (no spaces in values). clock and ticks are counters: two reports
@@ -204,6 +227,22 @@ class Firmware:
         self.board.tick(now, t)
         self._leds(now)
         self._ring(now)
+        self._display(now)
+
+    def _display(self, now):
+        if not self.oled:
+            return
+        if self.screen_since is not None and now - self.screen_since < DISPLAY_TIMEOUT_MS:
+            return
+        if self.idle_at is not None and now - self.idle_at < IDLE_EVERY_MS:
+            return
+        self.idle_at = now
+        quiet = self.screen_since is not None
+        self.oled.idle(["DESK 6DOF  fw " + VERSION, "",
+                        "mode   " + ("demo" if self.mode in ("demo", "park") else self.mode),
+                        "servos " + self.board.state,
+                        "STOPPED (USR)" if self.latched else ("no PCA9685" if not self.pca_ok else ""), "",
+                        "simdash quiet" if quiet else "waiting for", "" if quiet else "simdash..."])
 
     def _ring(self, now):
         if not self.ring:

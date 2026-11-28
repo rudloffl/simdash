@@ -5225,11 +5225,13 @@ async function sendPose() {
   mo.busy = true;
   try {
     const settings = { geometry: mo.s.geometry, servos: mo.s.servos };
+    // a demo playing (Centre, Demo, the tours): which, where it is and how fast, for the board's OLED
+    const demo = mo.demo ? { kind: mo.demoKind, label: mo.demoLabel || "", speed: mo.demoSpeed, servos: mo.mode === "servos" } : null;
     const r = mo.mode === "servos"
       ? await fetch("/api/motion/servos", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ offsets: mo.off, guess: mo.last?.fk !== false ? mo.last?.pose : null, settings }) })
+        body: JSON.stringify({ offsets: mo.off, guess: mo.last?.fk !== false ? mo.last?.pose : null, settings, demo }) })
       : await fetch("/api/motion/pose", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pose: mo.pose, settings }) });
+        body: JSON.stringify({ pose: mo.pose, settings, demo }) });
     const d = await r.json();
     if (r.ok) { mo.last = d; mo.link = d.link; drawMotion(); renderMotionServos(); renderMotionLink(); }
     else { $("#mo-state").className = "bad"; $("#mo-state").textContent = d.detail; }
@@ -5363,30 +5365,55 @@ $("#mo-arm").onclick = async (e) => {
   if (mo.link.armed) sendPose();
 };
 
+// back home (every axis, or every servo offset, to 0): an eased glide, MO_CENTRE_MS at 1×, the demo speed
+// slider scaling it like the demos
+const MO_CENTRE_MS = 1000;
 $("#mo-center").onclick = () => {
   stopMotionDemo();
-  for (const a of MO_AXES) mo.pose[a.k] = 0;
-  mo.off = [0, 0, 0, 0, 0, 0];
-  document.querySelectorAll("#mo-axes input").forEach((el) => (el.value = 0));
-  sendPose();
+  const pose0 = { ...mo.pose }, off0 = [...mo.off], clock = moDemoClock();
+  mo.demoKind = "centre";
+  mo.demo = setInterval(() => {
+    const f = Math.min(1, clock() / MO_CENTRE_MS), k = 1 - (1 - Math.cos(Math.PI * f)) / 2;
+    mo.demoLabel = f >= 1 ? "home" : `to home ${Math.round(100 * f)} %`;
+    for (const a of MO_AXES) mo.pose[a.k] = +(pose0[a.k] * k).toFixed(2);
+    mo.off = off0.map((v) => +(v * k).toFixed(2));
+    document.querySelectorAll("#mo-axes input").forEach((el) => (el.value = mo.mode === "servos" ? mo.off[+el.dataset.k.slice(1)] : mo.pose[el.dataset.k]));
+    sendPose();
+    if (f >= 1) stopMotionDemo();
+  }, 33);
 };
+// the demos' speed (the slider above their buttons, kept in the browser) and their own clock: real time scaled
+// by it, accumulated, so a change while one plays carries on from where it is instead of jumping
+mo.demoSpeed = +pref.get("moDemoSpeed", 1) || 1;
+$("#mo-demo-speed").value = mo.demoSpeed;
+const moSpeedLabel = () => ($("#mo-demo-speed-v").textContent = `${mo.demoSpeed.toFixed(2).replace(/\.?0+$/, "")}×`);
+moSpeedLabel();
+$("#mo-demo-speed").addEventListener("input", (e) => { mo.demoSpeed = +e.target.value; moSpeedLabel(); });
+$("#mo-demo-speed").addEventListener("change", () => pref.set("moDemoSpeed", mo.demoSpeed));
+function moDemoClock() {
+  let last = performance.now(), t = 0;
+  return () => { const now = performance.now(); t += (now - last) * mo.demoSpeed; last = now; return t; };
+}
 // each axis in turn, a smooth swing to 70 % of its reach and back
 $("#mo-demo").onclick = () => {
   const was = mo.demo && mo.demoKind;
   stopMotionDemo();
   if (was === "axes") return;
   mo.demoKind = "axes";
-  const t0 = performance.now(), per = 3000;
+  const clock = moDemoClock(), per = 3000;
   $("#mo-demo").textContent = "Stop";
   mo.demo = setInterval(() => {
+    const t = clock();
     if (mo.mode === "servos") {   // each servo in turn, a swing to half its stroke and back
-      const t = performance.now() - t0, i = Math.floor(t / per) % 6, s = Math.sin(2 * Math.PI * (t % per) / per);
+      const i = Math.floor(t / per) % 6, s = Math.sin(2 * Math.PI * (t % per) / per);
+      mo.demoLabel = `servo ${i}`;
       mo.off = mo.off.map((_, k) => (k === i ? +(0.5 * s * mo.s.geometry.stroke).toFixed(2) : 0));
       document.querySelectorAll("#mo-axes input").forEach((el) => (el.value = mo.off[+el.dataset.k.slice(1)]));
       sendPose();
       return;
     }
-    const t = performance.now() - t0, i = Math.floor(t / per) % MO_AXES.length, a = MO_AXES[i];
+    const i = Math.floor(t / per) % MO_AXES.length, a = MO_AXES[i];
+    mo.demoLabel = a.name.split(" ")[0].toLowerCase();   // surge, sway, heave, roll, pitch, yaw
     const reach = mo.d?.reach?.[a.k] || [a.max / 2, a.max / 2];
     const s = Math.sin(2 * Math.PI * (t % per) / per);
     for (const b of MO_AXES) mo.pose[b.k] = 0;
@@ -5479,16 +5506,17 @@ async function moTour(kind) {
     } });
   }
   const loopMs = segs.slice(1).reduce((s, g) => s + g.ms, 0), introMs = segs[0].ms;
-  const t0 = performance.now();
+  const clock = moDemoClock();
   mo.demo = setInterval(() => {
-    let t = performance.now() - t0, i = 0;
+    let t = clock(), i = 0;
     if (t >= introMs) { t = (t - introMs) % loopMs; i = 1; }
     while (i < segs.length - 1 && t >= segs[i].ms) t -= segs[i++].ms;
     const g = segs[i], f = Math.min(1, t / g.ms), p = g.at(f);
     mo.envTarget = [p.x, p.y, p.z];
     for (const a of MO_AXES) mo.pose[a.k] = +p[a.k].toFixed(2);
     document.querySelectorAll("#mo-axes input").forEach((el) => (el.value = mo.pose[el.dataset.k]));
-    btn.textContent = `Stop (${typeof g.label === "function" ? g.label(f) : g.label})`;
+    mo.demoLabel = typeof g.label === "function" ? g.label(f) : g.label;
+    btn.textContent = `Stop (${mo.demoLabel})`;
     sendPose();
   }, 33);
 }

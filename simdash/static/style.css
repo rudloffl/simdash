@@ -839,6 +839,7 @@ a.btn:hover { border-color: var(--muted); }
 .mo-view .env-target { fill: none; stroke: var(--s-angle); stroke-width: 2.5; }
 .mo-env-pick { margin-left: 8px; font-size: 12px; font-weight: 400; display: inline-flex; align-items: center; gap: 4px; }
 .mo-view-pick { margin-left: 8px; font-size: 12px; font-weight: 400; padding: 2px 6px; }
+.mo-demo-speed { margin: 0 0 8px; max-width: 420px; }
 .mo-move-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
 .mo-move-bar .grow { flex: 1; }
 .mo-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }

@@ -1234,6 +1234,7 @@ class Link:
         self.sent_at = 0.0
         self.next_try = 0.0
         self.firmware = None
+        self.driving = False  # A, P and S sent on this connection (the port can be open for the OLED alone)
         self.error = None
         self.thread = None
         self.prev_report = None   # (monotonic, report) of the last Q, for rates
@@ -1258,14 +1259,20 @@ class Link:
             self._close()
             raise OSError(f"no 6DOF firmware answering on {port} (version {FIRMWARE_MIN}+ needed"
                           + (f", got \"{self.firmware}\")" if self.firmware else "): is main.py running?"))
-        if "pca=missing" in self.firmware:
-            self._close()
-            raise OSError(f"the pyboard answers but its PCA9685 doesn't (I2C X9/X10, 3V3, GND): check the wiring, then reset the board")
+        self.driving = False
+        self._write(_palette_frame(self.palette, self.brightness))   # its own idle animation when quiet
+
+    def _start_drive(self):
+        """Before the first S on a connection: clear a USR stop, park + home first. The port may already be
+        open for the OLED alone (its hello takes over from a demo, as any PC line does, but moves nothing
+        else; D lines change nothing but the screen)."""
+        if "pca=missing" in (self.firmware or ""):
+            raise OSError("the pyboard answers but its PCA9685 doesn't (I2C X9/X10, 3V3, GND): check the wiring, then reset the board")
         self._write(b"A\n")   # you armed it here: clears a stop latched with the board's USR switch (fw v3)
         if self.home:
             self._write(_frame("P", self.home))
             self._write(_frame("S", self.home))
-        self._write(_palette_frame(self.palette, self.brightness))   # its own idle animation when quiet
+        self.driving = True
 
     def _ask(self, line, wait=0.5, prefix="6DOF", fd=None):
         fd = self.fd if fd is None else fd
@@ -1347,6 +1354,7 @@ class Link:
                 select.select([], [fd], [], 0.01)
 
     def _close(self):
+        self.driving = False
         if self.fd is not None:
             try:
                 os.close(self.fd)
@@ -1393,6 +1401,13 @@ class Link:
             if not self._connect_locked():
                 self.armed = False
                 return False
+            if not self.driving:
+                try:
+                    self._start_drive()
+                except OSError as e:
+                    self.error = str(e)
+                    self.armed = False
+                    return False
             self.armed = True
             self.last = self.home and list(self.home)
             self.sent_at = time.monotonic()
@@ -1446,6 +1461,8 @@ class Link:
                 if not self._connect_locked():
                     continue
                 try:
+                    if not self.driving:
+                        self._start_drive()
                     if frame is not None:
                         self._write(frame)
                         self.sent_at = time.monotonic()
@@ -1456,9 +1473,64 @@ class Link:
                     self._close()
                     self.next_try = time.monotonic() + self.RETRY
 
+    def screen(self, lines):
+        """`D` lines for the OLED (oled.Display): connects if needed (only the hello, the servos stay as they
+        are). True sent, False the board has no OLED (firmware before 9, or OLED off in its main.py), None no
+        board / busy / the port failed."""
+        with self.lock:
+            if board_busy.is_set() or not self._connect_locked():
+                return None
+            if not self.has_oled():
+                return False
+            try:
+                self._write(b"".join(lines), wait=0.3)
+            except OSError as e:
+                self.error = str(e)
+                self._close()
+                self.next_try = time.monotonic() + self.RETRY
+                return None
+            return True
+
+    def has_oled(self):
+        return self.fd is not None and " oled=" in (self.firmware or "")
+
     def status(self):
         return {"port": self.port if self.fd is not None else find_port(), "connected": self.fd is not None,
-                "armed": self.armed, "firmware": self.firmware, "error": self.error, "last": self.last}
+                "armed": self.armed, "firmware": self.firmware, "error": self.error, "last": self.last,
+                "oled": self.has_oled()}
+
+
+# ---------- the tab's demos (Centre, Demo, Envelope tour, Tilt tour), for the OLED ----------
+# They run in the browser: each pose it sends while one plays says which ({kind, label, speed}); the OLED's
+# demo screen shows it until DEMO_FRESH s after the last one.
+
+DEMO_KINDS = ("centre", "axes", "env", "rot")
+DEMO_FRESH = 1.0
+_demo = {"at": 0.0, "state": None}
+_demo_lock = threading.Lock()
+
+
+def note_demo(demo, result):
+    """A pose from the tab (result: solve() / solve_servos()), with what the browser says is playing."""
+    if not isinstance(demo, dict) or demo.get("kind") not in DEMO_KINDS:
+        return
+    try:
+        speed = float(demo.get("speed") or 1.0)
+    except (TypeError, ValueError):
+        speed = 1.0
+    st = {"status": "demo", "kind": demo["kind"], "label": str(demo.get("label") or "")[:40], "speed": speed,
+          "servos": bool(demo.get("servos")), "pose": result.get("pose") or {}, "ok": bool(result.get("ok")),
+          "reach": reach(settings()["geometry"])}
+    with _demo_lock:
+        _demo["at"], _demo["state"] = time.monotonic(), st
+
+
+def demo_screen_state():
+    """The demo playing in the tab (note_demo), or None when none sent a pose for DEMO_FRESH s."""
+    with _demo_lock:
+        if _demo["state"] and time.monotonic() - _demo["at"] < DEMO_FRESH:
+            return _demo["state"]
+    return None
 
 
 link = Link()
@@ -1686,12 +1758,14 @@ def read_course(ref):
     day, sid = store.parse_ref(ref)
     con = store.read_day(day)
     with con:
-        s = con.execute("SELECT car, track, variation FROM v_sessions WHERE id=?", (sid,)).fetchone()
+        s = con.execute("SELECT car, track, variation, laps_in_event, num_cars FROM v_sessions WHERE id=?",
+                        (sid,)).fetchone()
         if s is None:
             raise LookupError("no such session")
         rows = con.execute(
             "SELECT t.ts, e.lap, e.speed, e.local_acc_x, e.local_acc_y, e.local_acc_z, e.angular_vel_y, e.x, e.z, "
-            "t.id, e.local_vel_x, e.local_vel_z, e.orientation_x, e.orientation_z "
+            "t.id, e.local_vel_x, e.local_vel_z, e.orientation_x, e.orientation_z, "
+            "e.gear, e.race_pos, e.lap_dist, e.current_time "
             "FROM tick t JOIN telemetry e ON e.tick_id = t.id WHERE t.session_id=? ORDER BY t.ts", (sid,)).fetchall()
         susp = {}
         if rows:  # suspension per wheel (FL FR RL RR); slimmed days keep none
@@ -1703,9 +1777,13 @@ def read_course(ref):
     if not rows:
         raise LookupError("this session has no recorded telemetry")
     d = {"car": s["car"], "track": s["track"], "variation": s["variation"],
+         "laps_in_event": s["laps_in_event"] or 0, "num_cars": s["num_cars"] or 0,
          "ts": [], "lap": [], "kmh": [], "fwd": [], "left": [], "up": [], "yaw_rate": [], "x": [], "z": [],
-         "slip": [], "slope": [], "bank": [], "susp": []}
-    for ts, lap, sp, ax, ay, az, wy, x, z, tid, vx, vz, ox, oz in rows:
+         "slip": [], "slope": [], "bank": [], "susp": [],
+         "gear": [], "pos": [], "lap_dist": [], "lap_time": []}   # for the OLED's race screen
+    for ts, lap, sp, ax, ay, az, wy, x, z, tid, vx, vz, ox, oz, gear, pos, dist, ltime in rows:
+        d["gear"].append(gear or 0); d["pos"].append(pos or None)
+        d["lap_dist"].append(dist); d["lap_time"].append(ltime if ltime is not None and ltime > 0 else None)
         # slip angle (deg, + = moving to the left of where the nose points), above 5 m/s
         fwd_v = -(vz or 0.0)
         d["slip"].append(math.degrees(math.atan2(vx or 0.0, fwd_v)) if fwd_v > 5 else 0.0)
@@ -1717,6 +1795,8 @@ def read_course(ref):
         d["ts"].append(ts); d["lap"].append(lap or 0); d["kmh"].append(round((sp or 0) * 3.6))
         fwd, left, up, yaw_rate = car_frame(ax, ay, az, wy)
         d["fwd"].append(fwd); d["left"].append(left); d["up"].append(up); d["yaw_rate"].append(yaw_rate)
+    # the field's size: the event's, or (not recorded) the worst position the car held
+    d["num_cars"] = max(d["num_cars"], max((p for p in d["pos"] if p), default=0))
     laps, last = [], None
     for i, lap in enumerate(d["lap"]):
         if lap != last:
@@ -1905,6 +1985,22 @@ class Player:
             link.send(r["pulse"])
         self.last = r
 
+    def screen_state(self):
+        """The loaded course at the play head, shaped like the recorder's live state (what the OLED's race
+        screen reads), or None with no course loaded."""
+        with self.lock:
+            c, t, playing = self.course, self.t, self.playing
+        if not c:
+            return None
+        d, i = c.d, c.index(t)
+        g = d["gear"][i]
+        return {"status": "course", "playing": playing,
+                "session": {"track": d["track"], "variation": d["variation"], "car": d["car"],
+                            "laps_in_event": d["laps_in_event"], "num_cars": d["num_cars"]},
+                "car": {"gear": "R" if g < 0 else "N" if g == 0 else str(g), "speed": d["kmh"][i]},
+                "lap": {"lap": d["lap"][i], "pos": d["pos"][i], "current": d["lap_time"][i], "dist": d["lap_dist"][i],
+                        "best": None}}
+
     def reload_cueing(self):
         with self.lock:
             if self.cue:
@@ -2067,8 +2163,8 @@ def write_demo():
     port = find_port()
     if not port:
         raise OSError("pyboard not found (MicroPython USB device f055)")
+    board_busy.set()                      # no status Q lines (nor OLED screens) into the raw REPL meanwhile
     link.arm(False)                       # sends O and lets go of the port
-    board_busy.set()                      # no status Q lines into the raw REPL meanwhile
     try:
         return _write_demo(port, data, pyboard)
     finally:
@@ -2099,7 +2195,7 @@ def _write_demo(port, data, pyboard):
 # ---------- the firmware itself, installed from simdash's copy ----------
 
 FIRMWARE_DIR = Path(__file__).resolve().parent.parent / "firmware" / "6dof"
-FIRMWARE_FILES = ("pca9685.py", "ring.py", "board.py", "demo.py", "fw.py", "main.py")
+FIRMWARE_FILES = ("pca9685.py", "ring.py", "oled.py", "board.py", "demo.py", "fw.py", "main.py")
 
 
 def firmware_version():
@@ -2120,8 +2216,8 @@ def write_firmware():
     if not port:
         raise OSError("pyboard not found (MicroPython USB device f055)")
     player.stop()
+    board_busy.set()                      # first: the OLED's thread mustn't reopen the port in between
     link.arm(False)
-    board_busy.set()
     try:
         with pyboard.Board(port) as b:
             have = b.exec("import os\nprint(os.listdir('/flash'))\ns = os.statvfs('/flash')\nprint(s[0] * s[3])")

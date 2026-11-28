@@ -117,12 +117,15 @@ def test_firmware_runs_on_old_micropython():
     """The pyboard here runs MicroPython 1.9.4 (2018): no numeric underscores (400_000), no f-strings."""
     import re
     folder = os.path.join(os.path.dirname(__file__), "..", "firmware", "6dof")
-    for name in ("main.py", "board.py", "pca9685.py", "fw.py", "demo.py", "ring.py"):
+    for name in ("main.py", "board.py", "pca9685.py", "fw.py", "demo.py", "ring.py", "oled.py"):
         src = open(os.path.join(folder, name)).read()
         code = "\n".join(ln.split("#")[0] for ln in src.splitlines())
         assert not re.search(r"\d_\d", code), name
         assert not re.search(r"\bf[\"']", code), name
-        assert ".value(" not in code.replace("oe.value(", ""), name   # pyb.LED has no value() on 1.9.4
+        # pyb.LED has no value() on 1.9.4; machine.Pin does (oe, and the OLED's DC / CS / RES pins)
+        for pin in ("oe.value(", "self.dc.value(", "self.cs.value(", "self.res.value("):
+            code = code.replace(pin, "")
+        assert ".value(" not in code, name
 
 
 def _decode_pixel(buf, i):
