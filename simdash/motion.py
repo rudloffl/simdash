@@ -485,7 +485,38 @@ def _envelope(key):
                     lo, hi = (m, hi) if ok(v, m) else (lo, m)
             row.append(round(lo, 1))
         rows.append(row * ENV_LON if len(row) == 1 else row)
-    return {"lat": ENV_LAT, "lon": ENV_LON, "r": rows}
+    vol = envelope_volume(rows)
+    flat = [x for row in rows for x in row]
+    ball = lambda r: round(4 / 3 * math.pi * r ** 3 / 1000, 1)   # cm³
+    # two balls centred on home to read the blob's range by: the largest inside it (the centre reaches at
+    # least that far in every sampled direction) and the smallest around it (it reaches no further anywhere)
+    return {"lat": ENV_LAT, "lon": ENV_LON, "r": rows, "volume_cm3": round(vol / 1000, 1),
+            "volume_radius": round((3 * vol / (4 * math.pi)) ** (1 / 3), 1),
+            "inner_r": min(flat), "inner_cm3": ball(min(flat)), "outer_r": max(flat), "outer_cm3": ball(max(flat))}
+
+
+def envelope_volume(rows):
+    """Approximate volume (mm³) of the envelope: the blob through the sampled points (rings from straight down
+    to straight up, the same directions in each), cut into tetrahedra from home to each triangle of its surface.
+    The blob is star-shaped around home, so they add up to its volume; the flat triangles make it a few
+    percent under the smooth surface."""
+    lat, lon = len(rows), len(rows[0])
+
+    def pt(i, j):
+        el, az = math.radians(-90 + 180 * i / (lat - 1)), math.radians(360 * j / lon)
+        r = rows[i][j % lon]
+        return (r * math.cos(el) * math.cos(az), r * math.cos(el) * math.sin(az), r * math.sin(el))
+
+    def tet(a, b, c):   # signed volume of the tetrahedron home, a, b, c
+        return (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6
+
+    vol = 0.0
+    for i in range(lat - 1):
+        for j in range(lon):
+            a, b, c, d = pt(i, j), pt(i, j + 1), pt(i + 1, j + 1), pt(i + 1, j)
+            vol += tet(a, b, c) + tet(a, c, d)   # at the poles one triangle of each pair is flat and adds 0
+    return abs(vol)
 
 
 STATION_FRAC = 0.5   # the stations sit this share of the way to each axis' reach: at the very edge a shifted

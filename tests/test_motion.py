@@ -720,6 +720,22 @@ def test_envelope_matches_the_single_axis_reach():
                 assert motion.within(motion.ik(p, G), G, p) is inside
 
 
+def test_envelope_volume_of_a_ball_and_of_the_platform():
+    r = 50.0
+    rows = [[r] * motion.ENV_LON for _ in range(motion.ENV_LAT)]
+    ball = 4 / 3 * math.pi * r ** 3
+    v = motion.envelope_volume(rows)
+    assert 0.95 * ball < v < ball                   # flat facets: a little under the true ball
+    e = motion.envelope(G)
+    flat = [x for row in e["r"] for x in row]
+    assert e["volume_cm3"] == pytest.approx(motion.envelope_volume(e["r"]) / 1000, abs=0.05)
+    assert 4 / 3 * math.pi * min(flat) ** 3 / 1000 < e["volume_cm3"] < 4 / 3 * math.pi * max(flat) ** 3 / 1000
+    assert min(flat) < e["volume_radius"] < max(flat)
+    assert (e["inner_r"], e["outer_r"]) == (min(flat), max(flat))
+    assert e["inner_cm3"] < e["volume_cm3"] < e["outer_cm3"]
+    assert e["outer_cm3"] == pytest.approx(4 / 3 * math.pi * max(flat) ** 3 / 1000, abs=0.05)
+
+
 def test_stations_rotate_within_reach():
     st = motion.stations(G)
     assert [s["name"] for s in st] == ["home", "X+", "X−", "Y+", "Y−", "Z+", "Z−"]

@@ -5259,7 +5259,9 @@ function renderMotionDesign() {
       : "the two horns of a pair meet somewhere in the stroke: shorter horns or a wider base angle")
     + (d.ball_gap > 0 && d.ball_gap_min < 10 ? " — check your ball links fit side by side" : "")
     + (d.horns === "in" ? "; horns point at each other: re-check +45° (up) per servo in Calibration" : "") + `</dd>`
-    + `<dt>Joints in a pair</dt><dd>${d.joint_spacing} mm apart on the platform</dd>`;
+    + `<dt>Joints in a pair</dt><dd>${d.joint_spacing} mm apart on the platform</dd>`
+    + (d.envelope?.volume_cm3 == null ? "" : `<dt>Envelope volume</dt><dd>≈ ${d.envelope.volume_cm3} cm³ `
+      + `the platform's centre can move in, kept level (as much as a ball ${d.envelope.volume_radius} mm in radius)</dd>`);
   drawLegSide(d);
   $("#mo-reach").innerHTML = MO_AXES.map((a) => `<tr><td>${esc(a.name.replace(/ \(.*/, ""))}</td>`
     + `<td class="r">−${d.reach[a.k][0]} ${a.unit}</td><td class="r">+${d.reach[a.k][1]} ${a.unit}</td></tr>`).join("");
@@ -5740,6 +5742,15 @@ function drawMotion() {
   // the envelope (motion.envelope): every place the platform's centre can reach from home, the platform kept
   // level. A see-through blob fixed around the home point: its far side faint, its near side shaded over it
   const env = mo.showEnv && mo.d?.envelope;
+  // two balls centred on home to read the blob's range by (orthographic: a ball is a circle on screen, its
+  // equator an ellipse): the smallest one around the blob behind it, the largest one inside it in front
+  const [hcx, hcy] = P([0, 0, d.home_height]);
+  const ball = (r, cls) => {
+    const eq = Array.from({ length: 48 }, (_, i) => [r * Math.cos(i * Math.PI / 24), r * Math.sin(i * Math.PI / 24), d.home_height]);
+    return `<circle class="${cls}" cx="${hcx.toFixed(1)}" cy="${hcy.toFixed(1)}" r="${(k * r).toFixed(1)}"/>`
+      + `<polygon class="${cls}-eq" points="${pts(eq)}"/>`;
+  };
+  if (env?.outer_r) out.push(ball(env.outer_r, "env-outer"));
   if (env) {
     const { lat, lon, r } = env, rad = Math.PI / 180;
     const V = r.map((row, i) => {
@@ -5762,6 +5773,16 @@ function drawMotion() {
     faces.sort((a, b) => a.front - b.front || b.d - a.d).forEach((f) => out.push(f.front
       ? `<polygon class="env" style="fill:color-mix(in srgb, var(--s-angle) ${Math.round(6 + 16 * f.lit)}%, transparent)" points="${pts(f.q)}"/>`
       : `<polygon class="env-back" points="${pts(f.q)}"/>`));
+    if (env.inner_r) out.push(ball(env.inner_r, "env-inner"));
+    // the numbers, bottom left
+    const rows = [[null, `Envelope ≈ ${env.volume_cm3} cm³ (the blob: where the centre can go, kept level)`]];
+    if (env.inner_r) rows.push(["env-inner-key", `largest ball inside: r ${env.inner_r} mm, ${env.inner_cm3} cm³ (reached in every direction)`],
+      ["env-outer-key", `smallest ball around: r ${env.outer_r} mm, ${env.outer_cm3} cm³ (reached nowhere further)`]);
+    rows.forEach(([cls, txt], i) => {
+      const y = H - 10 - 18 * (rows.length - 1 - i);
+      out.push((cls ? `<circle class="${cls}" cx="14" cy="${y - 4}" r="5"/>` : "")
+        + `<text class="ref-txt env-txt" x="${cls ? 24 : 8}" y="${y}">${esc(txt)}</text>`);
+    });
   }
   // the envelope tour's current target: a ring on the blob's surface
   if (mo.envTarget) {
