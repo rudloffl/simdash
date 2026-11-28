@@ -14,7 +14,7 @@
 | WS2812B RGB LED ring, 12 pixels, 5 V | yes | Behind a 1 mm red printed diffuser: set `ring_palette` to `red` in the tab (red channel only, see firmware.md). Status ring: the car's acceleration direction and size while a course plays, a rotating comet (or rainbow in the `color` palette) otherwise (firmware 7/8, `ring.py`). Single data-in pin, daisy-chained internally; needs real hardware to confirm the timing (see firmware.md). |
 | 330 Ω resistor | to get | In series on the ring's DIN, close to the ring: the usual WS2812 protection against a noisy first pixel. |
 | 100–470 µF ≥ 10 V electrolytic | to get | Across the ring's 5 V/GND, close to the ring: smooths its own current spikes (separate from the PCA9685's own capacitor below). |
-| 5–6 V supply, ≥ 5 A | have (5 V 6 A) | A 5 V 5 A brick or a 6 V supply (MG90 is a bit stronger and faster at 6 V); 6 A covers the servos and the ring with room to spare. |
+| 5 V 6 A supply | have | Feeds the servos (via the PCA9685's V+) and the ring. 6 A covers six MG90s stalling together (~4.5 A) plus the ring (~0.7 A worst case) with room to spare. 5 V also keeps the ring within its spec (WS2812B max ~5.3 V). |
 | 1000 µF ≥ 10 V electrolytic | to get | Across V+/GND at the PCA9685: servo current comes in spikes. |
 | 12 × M3 ball-joint rod ends | to get | RC car linkage ends (or ball studs + sockets). One per rod end. |
 | 6 × rods | to get / print | M3 threaded rod cut to length, or printed rods with ball sockets; equal lengths matter more than the exact length. |
@@ -83,6 +83,6 @@ The OLED (planned, the firmware doesn't drive it yet), on the pyboard's SPI2, aw
 - MG90 at rest holding: ~10–150 mA each depending on load; moving: ~250–400 mA; stall ~700–800 mA.
 - A small model car (100–400 g) on an ~100 mm platform is light work for six MG90s; most current goes into
   accelerating the servos themselves.
-- Supply voltage: 4.8–6 V. Above 6 V most MG90s are out of spec.
+- Supply: 5 V 6 A. MG90s are rated 4.8–6 V; the WS2812B ring tops out around 5.3 V, so 5 V suits both.
 - The ring is small next to that: ~20 mA a pixel typical (a couple of pixels lit for the G-meter, or the
   rainbow, both well under full white on every pixel), ~60 mA a pixel worst case, so well under 1 A for 12.

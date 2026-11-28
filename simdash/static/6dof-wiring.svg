@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 745" font-family="system-ui, sans-serif" font-size="13" role="img" aria-labelledby="w6-title">
-<title id="w6-title">Desk 6DOF wiring: PC USB to pyboard v1.1, I2C to a PCA9685, six servos on channels 0 to 5, servo power from a separate 5-6 V supply, a WS2812B status ring on SPI2 MOSI, and a 2.42 inch SSD1309 OLED planned on the rest of SPI2</title>
+<title id="w6-title">Desk 6DOF wiring: PC USB to pyboard v1.1, I2C to a PCA9685, six servos on channels 0 to 5, servo power from a separate 5 V 6 A supply, a WS2812B status ring on SPI2 MOSI, and a 2.42 inch SSD1309 OLED planned on the rest of SPI2</title>
 <style>
   .w6-bg { fill: #ffffff; }
   .w6-box { fill: #f4f3ef; stroke: #55554f; stroke-width: 1.2; }
@@ -153,8 +153,8 @@
 
 <!-- power supply -->
 <rect class="w6-box" x="266" y="480" width="170" height="90" rx="6"/>
-<text class="w6-h" x="351" y="506" text-anchor="middle">5–6 V supply</text>
-<text class="w6-m" x="351" y="524" text-anchor="middle">≥ 5 A (6 × MG90 stall ≈ 4.5 A)</text>
+<text class="w6-h" x="351" y="506" text-anchor="middle">5 V 6 A supply</text>
+<text class="w6-m" x="351" y="524" text-anchor="middle">servos + ring: ≤ 5.2 A peak</text>
 <g class="w6-t">
   <rect class="w6-pin" x="426" y="534" width="10" height="10"/><text x="416" y="543" text-anchor="end">+</text>
   <rect class="w6-pin" x="426" y="554" width="10" height="10"/><text x="416" y="563" text-anchor="end">−</text>
