@@ -77,6 +77,14 @@ DEFAULTS = {
         # an overall dimmer, 0-1, for either palette
         "ring_palette": "color",
         "ring_brightness": 1.0,
+        # where the ring sits: the pixel under the car's nose (fractional is fine), and 1 when the pixel
+        # numbers go clockwise seen from above (0: anticlockwise, towards the left, like the azimuths here)
+        "ring_offset": 0.0,
+        "ring_reverse": 0.0,
+        # what the ring shows while a course plays: "g" (the G-meter: ring_colors(), where you're thrown and
+        # how hard) or "position" (where the platform is: ring_position(), as in the tab's tours -- under
+        # washout cueing that's small and drifts back to centre, so it reads oddly in a race)
+        "ring_view": "g",
     },
     "servos": {
         # three calibration points per servo: the pulse with the horn level, at +45° (up) and at -45°.
@@ -174,7 +182,7 @@ def save(patch):
             s["cueing"][kk] = float(v)
     g = s["geometry"]
     for k in g:
-        if k not in ("horns", "mount", "joints", "ring_palette"):
+        if k not in ("horns", "mount", "joints", "ring_palette", "ring_view"):
             g[k] = float(g[k])
     if not 0 <= g["shaft_angle"] <= 180:
         raise ValueError("shaft angle must be within 0-180°")
@@ -188,6 +196,10 @@ def save(patch):
         raise ValueError("ring palette is color or red")
     if not 0 <= g["ring_brightness"] <= 1:
         raise ValueError("ring brightness must be within 0-1")
+    if g["ring_view"] not in ("position", "g"):
+        raise ValueError("ring view is position or g")
+    if g["ring_reverse"] not in (0.0, 1.0):
+        raise ValueError("ring reverse is 0 or 1")
     if not 0 < g["base_angle"] < 120 or not 0 <= g["plat_angle"] < 120:
         raise ValueError("angles within a pair: base 0-120°, platform 0-120°")
     if not (g["horn"] > 0 and g["rod"] > g["horn"] and g["base_r"] > 0 and g["plat_r"] > 0):
@@ -1218,6 +1230,7 @@ class Link:
 
     KEEP = 0.3
     RETRY = 1.0
+    LEDS_EVERY = 0.04   # s between ring frames at most (25 a second: what the board shows)
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -1231,6 +1244,7 @@ class Link:
         self.pending = None   # the frame waiting for the sender thread
         self.pending_leds = None   # the ring frame waiting for the sender thread (no keepalive: the board's
                                     # own timeout falls back to its rainbow when this goes quiet)
+        self.leds_at, self.leds_last = 0.0, None   # the last ring frame queued, and when
         self.sent_at = 0.0
         self.next_try = 0.0
         self.firmware = None
@@ -1261,6 +1275,17 @@ class Link:
                           + (f", got \"{self.firmware}\")" if self.firmware else "): is main.py running?"))
         self.driving = False
         self._write(_palette_frame(self.palette, self.brightness))   # its own idle animation when quiet
+
+    @property
+    def ring_n(self):
+        """The ring's pixel count from the board's hello (leds=N), RING_N until one has answered."""
+        for tag in (self.firmware or "").split():
+            if tag.startswith("leds="):
+                try:
+                    return int(tag[5:])
+                except ValueError:
+                    pass
+        return RING_N
 
     def _start_drive(self):
         """Before the first S on a connection: clear a USR stop, park + home first. The port may already be
@@ -1426,10 +1451,17 @@ class Link:
     def send_leds(self, rgb):
         """The ring's pixels (flat [r, g, b, ...] list, 0-255): a display update, no keepalive (quiet for
         a moment, and firmware 7+ falls back to its own rainbow on its own). Ignored by older firmware."""
+        frame, now = _frame("L", rgb), time.monotonic()
         with self.lock:
-            if self.armed:
-                self.pending_leds = _frame("L", rgb)
-                self.wake.set()
+            if not self.armed:
+                return
+            # the board shows at most 25 a second (fw.RING_EVERY_MS) and every byte costs it: no more than
+            # that, and an unchanged frame only as a keepalive (its RING_TIMEOUT_MS is 0.5 s)
+            if now - self.leds_at < self.LEDS_EVERY or (frame == self.leds_last and now - self.leds_at < 0.25):
+                return
+            self.leds_at, self.leds_last = now, frame
+            self.pending_leds = frame
+            self.wake.set()
 
     def set_palette(self, palette, brightness):
         """Which idle animation the board's ring free-runs on its own (rainbow or a red comet), and how
@@ -1862,49 +1894,125 @@ class Course:
         return t
 
 
-RING_N = 12          # pixels on the status ring (firmware/6dof/ring.py's N)
+RING_N = 24          # pixels on the status ring (firmware/6dof/ring.py's N); the board's hello says (leds=)
 RING_MAX_G = 1.5     # the ring is at full brightness from here up
 RING_GAMMA = 2.2      # red palette: brightness = mag ** this (a straight mag would look mostly-off then
                        # suddenly bright; the eye doesn't read light levels linearly)
-RING_TAIL = 0.3       # red palette: the two pixels flanking the dot, as a fraction of its own brightness --
-                       # spreads a dim dot over more pixels, which reads as "a little", not "off"
+
+
+RING_G_MIN = 0.05     # G-meter: under this share of max_g (~0.08 g) nothing is lit: no direction worth showing
+RING_G_FLOOR = 0.35   # G-meter, colour palette: the dot's brightness at the smallest g, full at max_g (the
+                       # colour already says how hard; this keeps a gentle g visible)
 
 
 def ring_colors(fwd, left, palette="color", brightness=1.0, n=RING_N, max_g=RING_MAX_G):
     """The status ring's n pixels (flat [r, g, b, ...] list, 0-255) for an acceleration (fwd, left, m/s²,
-    the car's frame): direction = where the car is being thrown, i.e. the opposite of the measured
-    acceleration (0 = the nose: braking throws you towards it, accelerating towards the tail; cornering
-    towards the outside, away from the turn), split between the two nearest pixels so the dot moves
-    smoothly instead of jumping between them.
+    the car's frame): a dot of at most 5 pixels (ring_dot()) pointing where the car is being thrown, i.e.
+    the opposite of the measured acceleration (0 = the nose: braking throws you towards it, accelerating
+    towards the tail; cornering towards the outside, away from the turn).
 
-    palette "color": brightness = the size against max_g, green -> yellow -> red.
+    palette "color": the colour is how hard, against max_g: green -> yellow -> red (height_colour()'s hue
+    sweep, upper half); brighter too, from RING_G_FLOOR.
     palette "red": for a ring behind a red diffuser (other colours would just look muddy through it) --
-    only the red channel, brightness gamma-corrected (RING_GAMMA) and with a two-pixel fading tail
-    (RING_TAIL) either side so a gentle g still shows as more than a single faint pixel.
+    only the red channel, how hard as brightness, gamma-corrected (RING_GAMMA).
 
     brightness (0-1): an overall dimmer on top of either palette."""
     mag = min(1.0, math.hypot(fwd, left) / (max_g * G))
+    if mag < RING_G_MIN:
+        return [0] * (3 * n)
     pos = (math.degrees(math.atan2(-left, -fwd)) % 360) / 360 * n
-    i0, frac = int(pos) % n, pos - int(pos)
-    i1 = (i0 + 1) % n
-    out = [0] * (3 * n)
     if palette == "red":
-        bright = mag ** RING_GAMMA
-        for i, w in ((i0, 1 - frac), (i1, frac)):
-            out[3 * i] = round(255 * bright * w)
-        for i in ((i0 - 1) % n, (i1 + 1) % n):
-            out[3 * i] = round(255 * bright * RING_TAIL)
+        col, strength = (255, 0, 0), mag ** RING_GAMMA
     else:
-        if mag < 0.5:
-            r, g = round(510 * mag), 255
-        else:
-            r, g = 255, round(255 * (1 - 2 * (mag - 0.5)))
-        for i, w in ((i0, 1 - frac), (i1, frac)):
-            out[3 * i], out[3 * i + 1] = round(r * mag * w), round(g * mag * w)
-    if brightness != 1.0:
-        k = min(1.0, max(0.0, brightness))
-        out = [round(v * k) for v in out]
+        col, strength = height_colour(mag), RING_G_FLOOR + (1 - RING_G_FLOOR) * mag
+    k = min(1.0, max(0.0, brightness))
+    return [round(c * lv * strength * k) for lv in ring_dot(pos, n) for c in col]
+
+
+RING_DOT_HALF = 2.5    # position view: pixels closer than this to the direction light up (at most 5: the
+                       # nearest and two either side), fading linearly with the distance
+RING_DOT_MIN = 0.25    # position view: the dot's brightness just off home, up to full at the reach
+RING_DOT_GAMMA = 1.6   # ... growing as mag ** this
+RING_HOME = 0.15       # position view, at home (no direction): 4 pixels (front, left, back, right) this bright,
+                       # in the height colour, so the height still shows
+
+
+def ring_dot(pos, n):
+    """Levels 0-1 for n pixels: a dot at fractional pixel pos, the pixels nearer than RING_DOT_HALF lit and
+    fading with the distance -- at most 5 (the nearest and two either side), moving smoothly as pos does."""
+    out = [0.0] * n
+    for i in range(n):
+        d = abs(i - pos) % n
+        d = min(d, n - d)
+        if d < RING_DOT_HALF:
+            out[i] = 1 - d / RING_DOT_HALF
     return out
+
+
+def height_colour(h):
+    """-1 (as low as it goes) -> blue, 0 (home height) -> green, +1 (as high) -> red, through cyan and yellow:
+    a hue sweep at full saturation and value, so every height is equally bright."""
+    h = max(-1.0, min(1.0, h))
+    return _hsv_rgb(120 * (1 - h))
+
+
+def _hsv_rgb(hue):
+    hp = (hue % 360) / 60
+    x = 1 - abs(hp % 2 - 1)
+    r, g, b = [(1, x, 0), (x, 1, 0), (0, 1, x), (0, x, 1), (x, 0, 1), (1, 0, x)][int(hp) % 6]
+    return round(255 * r), round(255 * g), round(255 * b)
+
+
+def _of_reach(v, span):
+    """v as a fraction of the reach that way (span = [neg, pos] from reach()), -1..1."""
+    lim = span[1] if v >= 0 else span[0]
+    return max(-1.0, min(1.0, v / lim)) if lim > 0 else 0.0
+
+
+def ring_position(pose, rch, brightness=1.0, n=RING_N):
+    """The status ring's n pixels for where the platform is (the tab's tours): at most 5 lit, pointing the
+    way it has moved sideways (x, y: 0 = the nose, + = to the left, like ring_colors()), the nearest pixel
+    brightest, two either side fading (RING_DOT_HALF), the whole dot brighter the further it is against
+    the reach that way (rch = reach()). The colour is the height (height_colour(): blue low, green home,
+    red high). At home sideways there's nothing to point at: 4 dim pixels at the quarters instead."""
+    fx, fy = _of_reach(pose.get("x", 0.0), rch["x"]), _of_reach(pose.get("y", 0.0), rch["y"])
+    mag = min(1.0, math.hypot(fx, fy))
+    col = height_colour(_of_reach(pose.get("z", 0.0), rch["z"]))
+    level = [0.0] * n
+    if mag > 0.02:
+        pos = (math.degrees(math.atan2(fy, fx)) % 360) / 360 * n
+        dot = RING_DOT_MIN + (1 - RING_DOT_MIN) * mag ** RING_DOT_GAMMA
+        level = [dot * lv for lv in ring_dot(pos, n)]
+    else:
+        for q in range(4):
+            level[round(q * n / 4) % n] = RING_HOME
+    k = min(1.0, max(0.0, brightness))
+    return [round(c * lv * k) for lv in level for c in col]
+
+
+def ring_orient(rgb, offset=0.0, reverse=False):
+    """Pixels computed with 0 = the nose, numbered to the left, moved to the real ring: pixel `offset` is
+    under the nose, numbering clockwise seen from above when reverse. A fractional offset is rounded."""
+    n = len(rgb) // 3
+    if not n:
+        return rgb
+    out = [0] * len(rgb)
+    off = int(round(offset)) % n
+    for i in range(n):
+        j = (off - i if reverse else off + i) % n
+        out[3 * j:3 * j + 3] = rgb[3 * i:3 * i + 3]
+    return out
+
+
+def ring_send_pose(pose, g):
+    """The position view on the ring for a pose from the tab (not while a course plays: that's the G-meter)."""
+    if player.playing:
+        return
+    try:
+        rgb = ring_position(pose, reach(g), g.get("ring_brightness", 1.0), n=link.ring_n)
+    except (TypeError, ValueError, KeyError):
+        return
+    link.send_leds(ring_orient(rgb, g.get("ring_offset", 0.0), g.get("ring_reverse", 0.0) == 1.0))
 
 
 class Player:
@@ -2021,7 +2129,12 @@ class Player:
         if r["ok"]:
             link.send(r["pulse"])
         g = st["geometry"]
-        link.send_leds(ring_colors(s["fwd"], s["left"], g.get("ring_palette", "color"), g.get("ring_brightness", 1.0)))
+        if g.get("ring_view", "g") == "position":
+            rgb = ring_position(r.get("pose") or fitted, reach(g), g.get("ring_brightness", 1.0), n=link.ring_n)
+        else:
+            rgb = ring_colors(s["fwd"], s["left"], g.get("ring_palette", "color"), g.get("ring_brightness", 1.0),
+                              n=link.ring_n)
+        link.send_leds(ring_orient(rgb, g.get("ring_offset", 0.0), g.get("ring_reverse", 0.0) == 1.0))
 
     def _settled(self):
         return self.cue.fade == 0.0 and all(abs(v) < 0.05 for v in self.cue.out.values())

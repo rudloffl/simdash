@@ -647,6 +647,8 @@ def create_app(recorder=None):
         motion.note_demo(body.get("demo"), r)   # a demo playing in the tab: the OLED shows it
         if r["ok"] and not motion.player.playing:
             motion.link.send(r["pulse"])
+            if (body.get("demo") or {}).get("kind") in ("env", "rot"):   # the Envelope / Tilt tour: where it is
+                motion.ring_send_pose(r.get("pose") or body.get("pose") or {}, s["geometry"])
         r["link"] = motion.link.status()
         return r
 

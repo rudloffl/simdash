@@ -78,6 +78,10 @@ class Board:
             _drain(self.fd)
             _write(self.fd, b"\r\x01")         # raw REPL
             _read_until(self.fd, b"raw REPL; CTRL-B to exit\r\n>", 3)
+            try:
+                self._exec("pass", 5)          # warm-up: see exec()
+            except BoardError:
+                pass
         except BaseException:
             # __exit__ doesn't run when __enter__ fails: close here, or the port stays held (the board then
             # comes back from its watchdog reset as the next ttyACM)
@@ -87,7 +91,20 @@ class Board:
         return self
 
     def exec(self, code, timeout=30):
-        """Run code on the board; returns what it printed. Raises BoardError on a Python error there."""
+        """Run code on the board; returns what it printed. Raises BoardError on a Python error there.
+
+        A SyntaxError is resent (twice at most): seen 2026-12-02 on the pyboard (MicroPython 1.9.4, SD card
+        in), the first script of a connection arrived with bytes missing, at a different place each time,
+        and the same script went through the second time. A SyntaxError means nothing ran, so a resend is
+        safe; a script that really is wrong fails the same way three times."""
+        for attempt in range(3):
+            try:
+                return self._exec(code, timeout)
+            except BoardError as e:
+                if attempt == 2 or not str(e).startswith("SyntaxError"):
+                    raise
+
+    def _exec(self, code, timeout):
         data = (FEED + code).encode()
         for i in range(0, len(data), 256):
             _write(self.fd, data[i:i + 256])

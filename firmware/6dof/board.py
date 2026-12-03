@@ -15,9 +15,10 @@ starting point (the PC sends the home pose first). No line for timeout_ms: glide
 over about glide_ms, hold hold_ms, then go limp (no park pulses: limp at once).
 """
 
-VERSION = "9"   # 4: Q state report, hardware watchdog; 5: ver= in Q, LEDs red only for a problem; 6: SD card;
+VERSION = "11"   # 4: Q state report, hardware watchdog; 5: ver= in Q, LEDs red only for a problem; 6: SD card;
                 # 7: L (status ring) command, leds= in the hello; 8: C (ring palette + brightness) command;
-                # 9: D (OLED page) command, oled= in the hello
+                # 9: D (OLED page) command, oled= in the hello; 10: the ring and the OLED together, 24 pixels;
+                # 11: ring counters in Q (rl= rbad= ridle= long=)
 
 
 class Board:

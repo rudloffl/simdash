@@ -14,7 +14,7 @@ feed() with what arrives on USB and step() with the milliseconds since the last 
 - Q: a one-line state report (STATE mode=... board=... ticks=...), answered in any mode, changing nothing.
 - The OLED (if wired): a D line copies one 128-byte page (base64) simdash drew to the display. No D for
   DISPLAY_TIMEOUT_MS: the board shows its own few lines of text instead (state, waiting for simdash).
-- The ring (if wired): an L line sets its 12 pixels (simdash's acceleration G-meter, while playing a
+- The ring (if wired): an L line sets its 24 pixels (simdash's acceleration G-meter, while playing a
   course); RING_TIMEOUT_MS after the last one, it free-runs a rainbow (or, with a C line, a red comet)
   instead -- no PC needed, same idea as the standalone demo. C also sets its brightness.
 """
@@ -33,6 +33,8 @@ TICK_MS = 20          # the servos' PWM frame: outputs updated at 50 Hz
 HOLD_MS = 5000
 LONG_MS = 1500
 RING_TIMEOUT_MS = 500   # no L this long: the ring reverts to its own rainbow
+RING_EVERY_MS = 40      # at most 25 ring frames a second: one takes ~6 ms on the pyboard (24 pixels)
+RING_REFRESH_MS = 1000  # the same frame resent this often anyway: a ring powered after the board catches up
 DEMO_PATHS = ("/sd/demo.bin", "/flash/demo.bin")
 DISPLAY_TIMEOUT_MS = 5000   # no D this long: the OLED shows the board's own idle text
 IDLE_EVERY_MS = 1000        # the idle text is redrawn this often (1 kB over software SPI: a few ms)
@@ -50,6 +52,10 @@ class Firmware:
         self.idle_at = None           # clock the idle text was last drawn
         self.ring_rgb = None
         self.ring_since = None
+        self.ring_at = None           # clock of the last ring frame computed
+        self.n_l = self.n_lbad = self.n_idle = self.n_long = 0   # counters for Q: L taken / refused, idle
+                                      # frames while simdash was streaming L (a gap > RING_TIMEOUT_MS), lines dropped as too long
+        self.ring_sent = None         # clock of the last forced resend
         self.ring_palette = "color"   # which idle animation to free-run: "color" (rainbow) or "red" (comet)
         self.ring_bright = 100        # 0-100 %, scales whichever one
         self.open_file, self.pca_ok = open_file, pca_ok
@@ -86,6 +92,7 @@ class Firmware:
                 pass
         if len(self.line) > LINE_MAX:
             self.line = b""
+            self.n_long += 1
 
     def command(self, text):
         parts = text.split()
@@ -98,8 +105,11 @@ class Firmware:
                 try:
                     self.ring_rgb = [max(0, min(255, int(v))) for v in parts[1:]]
                     self.ring_since = self.clock
+                    self.n_l += 1
+                    return
                 except ValueError:
                     pass
+            self.n_lbad += 1      # the wrong count or not numbers: bytes lost on the way, usually
             return
         if op == "D":             # an OLED page from simdash: a display update like L, changes nothing else
             if self.oled and len(parts) == 3:
@@ -139,6 +149,8 @@ class Firmware:
         s = "STATE ver=%s mode=%s board=%s latched=%d error=%d pca=%d demo=%d played=%d clock=%d ticks=%d host=%d" % (
             VERSION, self.mode, self.board.state, self.latched, self.error, self.pca_ok, self.path is not None,
             self.played, self.clock, self.ticks, bool(self.host()))
+        if self.ring:
+            s += " rl=%d rbad=%d ridle=%d long=%d" % (self.n_l, self.n_lbad, self.n_idle, self.n_long)
         if self.stats:
             s += self.stats()
         return s + "\n"
@@ -247,12 +259,21 @@ class Firmware:
     def _ring(self, now):
         if not self.ring:
             return
+        if self.ring_at is not None and now - self.ring_at < RING_EVERY_MS:
+            return
+        self.ring_at = now
+        force = self.ring_sent is None or now - self.ring_sent >= RING_REFRESH_MS
+        if force:
+            self.ring_sent = now
         if self.ring_since is not None and now - self.ring_since < RING_TIMEOUT_MS:
-            self.ring.show(self.ring_rgb)
-        elif self.ring_palette == "red":
-            self.ring.show(red_comet(now, v=round(200 * self.ring_bright / 100)))
+            self.ring.show(self.ring_rgb, force)
+            return
+        if self.ring_since is not None and now - self.ring_since < 5000:
+            self.n_idle += 1      # simdash was streaming L moments ago: a gap, not the end of a course
+        if self.ring_palette == "red":
+            self.ring.show(red_comet(now, v=round(200 * self.ring_bright / 100)), force)
         else:
-            self.ring.show(rainbow(now, v=round(160 * self.ring_bright / 100)))
+            self.ring.show(rainbow(now, v=round(160 * self.ring_bright / 100)), force)
 
     def _leds(self, now):
         demo = self.mode in ("demo", "park")

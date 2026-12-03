@@ -130,7 +130,7 @@ def test_firmware_runs_on_old_micropython():
 
 def _decode_pixel(buf, i):
     """The 9 SPI bytes for pixel i, decoded back to (r, g, b) -- the reverse of ring.py's _LUT."""
-    o = i * 9
+    o = ring6dof.RESET_BYTES + i * 9
     out = []
     for k in range(3):
         bits = (buf[o + 3 * k] << 16) | (buf[o + 3 * k + 1] << 8) | buf[o + 3 * k + 2]
@@ -147,11 +147,23 @@ def test_ring_show_encodes_grb_and_pads_a_reset_gap():
     r = ring6dof.Ring(lambda buf: writes.append(bytes(buf)), n=3)
     r.show([10, 20, 30, 255, 0, 128, 0, 0, 0])
     buf = writes[-1]
-    assert len(buf) == 3 * 9 + ring6dof.RESET_BYTES
+    assert len(buf) == ring6dof.RESET_BYTES + 3 * 9 + ring6dof.RESET_BYTES
+    assert buf[:ring6dof.RESET_BYTES] == b"\x00" * ring6dof.RESET_BYTES    # a reset gap first: the pin hand-over glitch
     assert _decode_pixel(buf, 0) == (10, 20, 30)
     assert _decode_pixel(buf, 1) == (255, 0, 128)
     assert _decode_pixel(buf, 2) == (0, 0, 0)
     assert buf[-ring6dof.RESET_BYTES:] == b"\x00" * ring6dof.RESET_BYTES   # the latch gap, held low
+
+
+def test_ring_show_skips_an_unchanged_frame_unless_forced():
+    writes = []
+    r = ring6dof.Ring(lambda buf: writes.append(bytes(buf)), n=2)
+    r.show([1, 2, 3, 4, 5, 6])
+    r.show([1, 2, 3, 4, 5, 6])
+    assert len(writes) == 1
+    r.show([1, 2, 3, 4, 5, 6], force=True)
+    r.show([9, 2, 3, 4, 5, 6])
+    assert len(writes) == 3
 
 
 def test_ring_off_is_all_black():

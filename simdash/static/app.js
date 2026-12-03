@@ -5046,6 +5046,8 @@ const MO_GEO = [
   ["stroke", "Servo stroke ± from home (°)", 5, 90, 0.5],
   ["transmission_min_deg", "Horn–rod angle kept ≥ (and ≤ 180 −)", 0, 60, 1], ["joint_max_deg", "Ball joint swivel max (stud: any way; rod end: tilt off its bolt)", 5, 90, 1],
   ["ring_brightness", "Ring brightness (0 = off, 1 = full)", 0, 1, 0.05],
+  ["ring_offset", "Ring: the pixel under the nose (0 = the first)", 0, 23, 1],
+  ["ring_reverse", "Ring: pixels count clockwise seen from above (1) or anticlockwise (0)", 0, 1, 1],
 ];
 // the 6DOF tab's folds: open or closed remembered (Move it open by default)
 for (const [id, key, dflt] of [["#mo-acc-cue", "moAccCue", false], ["#mo-acc-move", "moAccMove", true], ["#mo-acc-geo", "moAccGeo", false],
@@ -5120,6 +5122,9 @@ function buildMotionForms() {
     + `<label>Status ring<select data-k="ring_palette">`
     + `<option value="color"${g.ring_palette === "red" ? "" : " selected"}>Colour (green to red by g)</option>`
     + `<option value="red"${g.ring_palette === "red" ? " selected" : ""}>Red only, behind a red diffuser</option></select></label>`
+    + `<label>Ring during a course<select data-k="ring_view">`
+    + `<option value="g"${g.ring_view === "position" ? "" : " selected"}>G-meter: where you're thrown, colour = how hard</option>`
+    + `<option value="position"${g.ring_view === "position" ? " selected" : ""}>Where the platform is (colour = height)</option></select></label>`
     + MO_GEO.map(([k, n, lo, hi, st]) => moField(k, n, lo, hi, st, g[k])).join("");
   lockGeometry();
   $("#mo-cal").innerHTML = moField("min_us", "Shortest pulse µs", 500, 1500, 10, sv.min_us) + moField("max_us", "Longest pulse µs", 1500, 2500, 10, sv.max_us);
@@ -5155,7 +5160,7 @@ $("#mo-axes").addEventListener("input", (e) => {
 });
 for (const [box, part] of [["#mo-geo", "geometry"], ["#mo-cal", "servos"], ["#mo-car", "car"]]) {
   $(box).addEventListener("input", (e) => {
-    if (["horns", "mount", "joints", "ring_palette"].includes(e.target.dataset.k)) {  // a different set of fields / drawing
+    if (["horns", "mount", "joints", "ring_palette", "ring_view"].includes(e.target.dataset.k)) {  // a different set of fields / drawing
       mo.s.geometry[e.target.dataset.k] = e.target.value;
       buildMotionForms();
       scheduleMotionSave();

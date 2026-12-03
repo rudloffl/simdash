@@ -408,19 +408,27 @@ def test_ring_colors_is_blank_at_rest():
     assert motion.ring_colors(0.0, 0.0) == [0] * (3 * motion.RING_N)
 
 
+def _brightest(out):
+    n = len(out) // 3
+    v = [max(out[3 * i:3 * i + 3]) for i in range(n)]
+    return [i for i in range(n) if v[i] > max(v) * 0.8]
+
+
 def test_ring_colors_points_the_way_the_car_is_thrown():
     # braking (fwd negative): thrown forward, towards the nose -> pixel 0 (0 = the nose)
-    out = motion.ring_colors(-motion.G, 0.0)
-    lit = [i for i in range(motion.RING_N) if out[3 * i:3 * i + 3] != [0, 0, 0]]
-    assert lit == [0]
+    assert _brightest(motion.ring_colors(-motion.G, 0.0)) == [0]
     # accelerating (fwd positive): thrown back, towards the tail -> halfway round
-    out = motion.ring_colors(motion.G, 0.0)
-    lit = [i for i in range(motion.RING_N) if out[3 * i:3 * i + 3] != [0, 0, 0]]
-    assert lit == [motion.RING_N // 2]
+    assert _brightest(motion.ring_colors(motion.G, 0.0)) == [motion.RING_N // 2]
     # a hard left turn (left positive): thrown outwards, to the right -> three quarters round
-    out = motion.ring_colors(0.0, motion.G)
-    lit = [i for i in range(motion.RING_N) if out[3 * i:3 * i + 3] != [0, 0, 0]]
-    assert lit == [3 * motion.RING_N // 4]
+    assert _brightest(motion.ring_colors(0.0, motion.G)) == [3 * motion.RING_N // 4]
+
+
+def test_ring_colors_lights_at_most_five_and_nothing_at_a_tiny_g():
+    n = motion.RING_N
+    for fwd, left in ((-motion.G, 0.0), (3.0, -7.0), (-0.4, 9.1)):
+        out = motion.ring_colors(fwd, left)
+        assert 1 <= sum(1 for i in range(n) if any(out[3 * i:3 * i + 3])) <= 5
+    assert motion.ring_colors(0.05, 0.0) == [0] * (3 * n)
 
 
 def test_ring_colors_brightness_and_hue_grow_with_g():
@@ -443,8 +451,7 @@ def test_ring_colors_splits_between_the_two_nearest_pixels():
     angle = math.radians(360 / motion.RING_N / 2)
     fwd, left = -motion.G * math.cos(angle), -motion.G * math.sin(angle)   # the throw is the opposite way
     out = motion.ring_colors(fwd, left)
-    lit = [i for i in range(motion.RING_N) if out[3 * i:3 * i + 3] != [0, 0, 0]]
-    assert lit == [0, 1]
+    assert _brightest(out) == [0, 1]
     assert out[0:3] == pytest.approx(out[3:6], abs=2)
 
 
@@ -760,3 +767,74 @@ def test_tilt_tour_is_continuous_and_within_reach():
     for k, name in tt["marks"]:   # it passes through each station
         st = next(s for s in motion.stations(G) if s["name"] == name)
         assert P[k][:3] == pytest.approx([st["at"][a] for a in "xyz"], abs=0.05)
+
+
+def test_ring_n_comes_from_the_boards_hello():
+    link = motion.Link()
+    assert link.ring_n == motion.RING_N                    # nothing has answered yet
+    link.firmware = "6DOF 10 limp leds=12 oled=128x64"
+    assert link.ring_n == 12
+    link.firmware = "6DOF 10 limp"                          # no ring wired: the default size, ignored by the board
+    assert link.ring_n == motion.RING_N
+
+
+REACH = {"x": [20.0, 30.0], "y": [25.0, 25.0], "z": [12.0, 13.0]}
+
+
+def _lit(out, n):
+    return [i for i in range(n) if max(out[3 * i:3 * i + 3]) > max(out) * 0.8]
+
+
+def test_height_colour_goes_blue_green_red():
+    assert motion.height_colour(-1) == (0, 0, 255)
+    assert motion.height_colour(0) == (0, 255, 0)
+    assert motion.height_colour(1) == (255, 0, 0)
+    assert motion.height_colour(5) == (255, 0, 0)                      # clamped
+
+
+def test_ring_position_at_home_is_four_dim_green_quarters():
+    out = motion.ring_position({"x": 0, "y": 0, "z": 0}, REACH, n=24)
+    assert len(out) == 72
+    lit = [i for i in range(24) if any(out[3 * i:3 * i + 3])]
+    assert lit == [0, 6, 12, 18]
+    r, g, b = out[:3]
+    assert r == b == 0 and 0 < g < 100
+
+
+def test_ring_position_lights_at_most_five():
+    for x, y in ((30, 0), (20, 7), (-5, 3), (11, -25), (1, 1)):
+        out = motion.ring_position({"x": x, "y": y, "z": 0}, REACH, n=24)
+        assert 1 <= sum(1 for i in range(24) if any(out[3 * i:3 * i + 3])) <= 5
+
+
+def test_ring_position_points_the_way_it_moved_and_colours_the_height():
+    n = 24
+    fwd = motion.ring_position({"x": 30, "y": 0, "z": 0}, REACH, n=n)
+    assert _lit(fwd, n) == [0]                                          # the nose
+    left = motion.ring_position({"x": 0, "y": 25, "z": 0}, REACH, n=n)
+    assert _lit(left, n) == [n // 4]                                    # a quarter of the way round, to the left
+    back = motion.ring_position({"x": -20, "y": 0, "z": 13}, REACH, n=n)
+    assert _lit(back, n) == [n // 2]
+    assert back[3 * (n // 2)] == 255 and back[3 * (n // 2) + 1] == 0    # at the top: red
+    low = motion.ring_position({"x": 30, "y": 0, "z": -12}, REACH, n=n)
+    assert low[2] == 255 and low[0] == 0                               # at the bottom: blue
+    # further out: brighter dot
+    near = motion.ring_position({"x": 10, "y": 0, "z": 0}, REACH, n=n)
+    assert max(near) < max(fwd)
+
+
+def test_ring_position_brightness_dims():
+    out = motion.ring_position({"x": 30, "y": 0, "z": 0}, REACH, brightness=0.5, n=24)
+    assert max(out) == 128
+    assert motion.ring_position({"x": 30}, REACH, brightness=0.0, n=24) == [0] * 72
+
+
+def test_ring_orient_moves_the_nose_and_flips_the_direction():
+    n = 6
+    rgb = [0] * (3 * n)
+    rgb[0], rgb[3 * 1 + 1] = 9, 7                    # nose red, the next pixel to the left green
+    out = motion.ring_orient(rgb, offset=2)
+    assert out[3 * 2] == 9 and out[3 * 3 + 1] == 7
+    out = motion.ring_orient(rgb, offset=2, reverse=True)
+    assert out[3 * 2] == 9 and out[3 * 1 + 1] == 7
+    assert motion.ring_orient(rgb) == rgb

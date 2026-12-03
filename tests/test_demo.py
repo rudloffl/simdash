@@ -133,7 +133,7 @@ class FakeRing:
         self.n = n
         self.shown = []
 
-    def show(self, rgb):
+    def show(self, rgb, force=False):
         self.shown.append(list(rgb))
 
 
@@ -329,6 +329,16 @@ def test_ring_shows_what_the_pc_sends_then_falls_back_to_rainbow():
     assert fw.mode == "wait"                            # an L alone never left "wait" (no demo interrupted)
 
 
+def test_ring_frames_are_rate_limited():
+    _, _, data, _ = _export()
+    ring = FakeRing(n=3)
+    fw, *_ = make_fw(data, ring=ring)
+    run(fw, 1000)
+    # one tick every TICK_MS, but a ring frame (~6 ms on the pyboard) at most every RING_EVERY_MS
+    assert len(ring.shown) <= 1000 // fw6.RING_EVERY_MS + 1
+    assert len(ring.shown) >= 1000 // fw6.RING_EVERY_MS // 2
+
+
 def test_bad_or_wrong_sized_L_is_ignored():
     _, _, data, _ = _export()
     ring = FakeRing(n=3)
@@ -448,3 +458,18 @@ def test_oled_shows_the_board_idle_text_until_simdash_draws_then_again_when_quie
     assert len(fw.oled.idles) == n                                     # simdash's screen stays up
     run(fw, 300)
     assert "simdash quiet" in fw.oled.idles[-1]
+
+
+def test_ring_counters_in_the_state_report():
+    _, _, data, _ = _export()
+    ring = FakeRing(n=3)
+    fw, *_ = make_fw(data, ring=ring)
+    said = []
+    fw.write = said.append
+    fw.feed(b"L 1 2 3 4 5 6 7 8 9\n")          # good
+    fw.feed(b"L 1 2 3 4 5 6 7 89\n")           # a space lost on the way: one value short
+    run(fw, 20)
+    run(fw, fw6.RING_TIMEOUT_MS + 200)          # the stream stops: idle frames counted as a gap
+    fw.feed(b"Q\n")
+    assert " rl=1 rbad=1 " in said[-1]
+    assert " ridle=0 " not in said[-1]

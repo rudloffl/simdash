@@ -41,7 +41,8 @@ OSC = 25000000                  # PCA9685 clock; trim if a 1500 µs pulse measur
 WDT_MS = 2000                   # the timed loop stuck this long: reset (servos limp)
 WDT_REPL_MS = 30000             # after Ctrl-C (REPL, a copy from the PC)
 OLED = True                     # the 2.42" SSD1309 is wired (software SPI: SCK Y6, data Y7, RES Y3, DC Y4, CS Y5).
-                                # The status ring then stays off: its SPI2 would take Y6 (SCK2) from the OLED
+                                # The status ring (SPI2, data Y8) shares Y6/Y7 with it: see ring_write below
+RING_BAUD = 3200000             # asked for; the pyboard gives 2.625 MHz (see ring.py)
 OLED_BAUD = 4000000             # software SPI: as fast as the interpreter's bit-banging goes
 
 USB_DCFG = 0x50000800             # STM32F405 USB OTG FS device config: bits 4-10 = the address the host gave
@@ -79,23 +80,40 @@ try:
 except OSError:
     pca = None                     # not wired / not powered: answer the PC, never drive anything
 
-oled = ring = None
+oled = None
+y6, y7, y8 = Pin("Y6"), Pin("Y7"), Pin("Y8")
+spi2 = machine.SPI(2, baudrate=RING_BAUD, polarity=0, phase=0, firstbit=machine.SPI.MSB)
 if OLED:
     # software SPI: the OLED's data line is on Y7 (MISO2), which the SPI2 hardware can't send on. MISO isn't
-    # used (the display never answers) but old MicroPython wants one: Y8, the ring's pin, read only
-    pins = dict(sck=Pin("Y6"), mosi=Pin("Y7"), miso=Pin("Y8", Pin.IN))
+    # used (the display never answers) but old MicroPython wants one: Y8, only ever read (ring_write below
+    # turns it back into an output driven low)
+    spi2.deinit()
+    pins = dict(sck=y6, mosi=y7, miso=y8)
     try:
         from machine import SoftSPI          # MicroPython 1.14+
         spi = SoftSPI(baudrate=OLED_BAUD, polarity=0, phase=0, **pins)
     except ImportError:
         spi = machine.SPI(-1, baudrate=OLED_BAUD, polarity=0, phase=0, **pins)
+    y8.init(Pin.OUT, value=0)          # the ring's DIN: never left floating (it reads noise as colours)
     oled = Oled(spi.write, Pin("Y4", Pin.OUT), Pin("Y5", Pin.OUT), Pin("Y3", Pin.OUT), utime.sleep_ms)
     oled.init()
+
+    def ring_write(buf):
+        """The status ring through the SPI2 hardware, which takes Y6 (SCK2) and Y7 (MISO2) too: borrow them
+        for the frame (the OLED ignores the clock, its CS Y5 is high), then give them back as plain
+        outputs for the OLED's software SPI, and Y8 driven low. ring.py's leading pad covers the glitch."""
+        spi2.init(baudrate=RING_BAUD, polarity=0, phase=0, firstbit=machine.SPI.MSB)
+        spi2.write(buf)
+        spi2.deinit()
+        y6.init(Pin.OUT, value=0)
+        y7.init(Pin.OUT)
+        y8.init(Pin.OUT, value=0)
 else:
-    # status ring: SPI2 on Y8 (MOSI2) only, bit-banged through the SPI hardware (ring.py). Nothing to detect:
-    # writing to an unplugged ring is harmless, so it's always set up.
-    spi2 = machine.SPI(2, baudrate=3200000, polarity=0, phase=0, firstbit=machine.SPI.MSB)
-    ring = Ring(spi2.write)
+    ring_write = spi2.write
+# the status ring: SPI2 on Y8 (MOSI2). Nothing to detect: writing to an unplugged ring is harmless, so it's
+# always set up. Blank at boot (a ring powered with the board shows noise until its first frame).
+ring = Ring(ring_write)
+ring.off()
 
 
 class Out:

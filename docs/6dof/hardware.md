@@ -9,9 +9,9 @@
 | 6 × MG90 metal-gear micro servo | on order | ~2 kg·cm at 4.8 V, ~0.1 s/60°, ~180° travel, 3-pin plug (brown GND, red V+, orange signal). Analog: 50 Hz. Pulses kept within 800–2200 µs (end stops near 600 / 2400). Calibrated per servo in the tab: level, +45°, −45° against a printed 45° gauge. |
 | PCA9685 16-channel PWM board | yes | I2C address 0x40 by default. Logic VCC 3.3 V from the pyboard, servo power on the V+ screw terminal. |
 | pyboard v1.1 (MicroPython) | yes | USB serial to the PC; I2C 1 on X9/X10. |
-| 2.42″ OLED, SSD1309, 128×64, SPI (7 pins) | wired | Race screen while driving (firmware 9: gear, position, lap, delta to your best lap; mockup 08), simdash draws it. Data on Y7 through software SPI (the SPI2 hardware can't send on Y7), 3.3 V logic. `OLED = True` in `main.py` turns the status ring off: its SPI2 would take Y6 from the OLED. |
+| 2.42″ OLED, SSD1309, 128×64, SPI (7 pins) | wired | Race screen while driving (firmware 9: gear, position, lap, delta to your best lap; mockup 08), simdash draws it. Data on Y7 through software SPI (the SPI2 hardware can't send on Y7), 3.3 V logic. Shares Y6/Y7 with the status ring's SPI2: the firmware hands them over for each ring frame (version 10). |
 | micro-SD card | planned | In the pyboard's own slot. Firmware 6 mounts it at `/sd` (and `SKIPSD` keeps the board from booting off it): whole-race demos, later the track map for the display. |
-| WS2812B RGB LED ring, 12 pixels, 5 V | yes | Behind a 1 mm red printed diffuser: set `ring_palette` to `red` in the tab (red channel only, see firmware.md). Status ring: the car's acceleration direction and size while a course plays, a rotating comet (or rainbow in the `color` palette) otherwise (firmware 7/8, `ring.py`). Single data-in pin, daisy-chained internally; needs real hardware to confirm the timing (see firmware.md). |
+| WS2812B RGB LED ring, 24 pixels, 5 V | wired | Status ring (`ring.py`, firmware 10+). While a course plays: a dot of at most 5 pixels pointing where you're thrown, green → yellow → red by g (the `ring_view` setting "position" shows where the platform is instead). During the tab's Envelope / Tilt tours: where the platform is, colour = height (blue low, green home, red high). Otherwise its own rainbow (or a red comet with the `red` palette, for the 1 mm red printed diffuser). Settings `ring_offset` (the pixel under the nose: 12 here) and `ring_reverse` (1: numbered clockwise from above) match it to how it's mounted. Works at the pyboard's 3.2 V data level (see below). |
 | 330 Ω resistor | to get | In series on the ring's DIN, close to the ring: the usual WS2812 protection against a noisy first pixel. |
 | 100–470 µF ≥ 10 V electrolytic | to get | Across the ring's 5 V/GND, close to the ring: smooths its own current spikes (separate from the PCA9685's own capacitor below). |
 | 5 V 6 A supply | have | Feeds the servos (via the PCA9685's V+) and the ring. 6 A covers six MG90s stalling together (~4.5 A) plus the ring (~0.7 A worst case) with room to spare. 5 V also keeps the ring within its spec (WS2812B max ~5.3 V). |
@@ -39,15 +39,15 @@ Budget beyond what's on hand: roughly €20–30 (supply, capacitor, rod ends, r
 | supply **−** | PCA9685 **GND** terminal | servo ground (the board joins it to the logic GND) |
 | PCA9685 channels **0–5** | servos **0–5** | servo k = PCA9685 channel k, numbered as in the tab |
 
-The status ring, on the pyboard's SPI2 (only with `OLED = False` in `main.py`: the OLED below uses Y6 too):
+The status ring, on the pyboard's SPI2 (sharing Y6/Y7 with the OLED below: the firmware hands them over for each frame):
 
 | From | To | Why |
 |---|---|---|
 | pyboard **Y8** (MOSI2) | 330 Ω resistor → ring **DIN** | the single data line (firmware 7, `ring.py`: WS2812 timing through the SPI hardware, not bit-banged in software); the resistor, right at the ring, is the usual protection against a noisy first pixel |
-| supply **+** (5 V) | ring **5V** (+ the 100–470 µF capacitor, right at the ring) | power: up to ~60 mA a pixel at full white, 12 pixels could pull ~0.7 A — from the servo supply, not the pyboard; the capacitor smooths the ring's own current spikes, separately from the PCA9685's |
+| supply **+** (5 V) | ring **5V** (+ the 100–470 µF capacitor, right at the ring) | power: up to ~60 mA a pixel at full white, 24 pixels could pull ~1.4 A (the dot lights 5 at most) — from the servo supply, not the pyboard; the capacitor smooths the ring's own current spikes, separately from the PCA9685's |
 | supply **−** | ring **GND** | ground (joined to the rest, see below) |
 
-**If the ring flickers or shows the wrong colours**: the pyboard's data pin is 3.3 V, and 0.7 × 5 V = 3.5 V is
+**If the ring flickers or shows the wrong colours** (this ring works without either fix, tested 2026-12-02; it froze once, cause unknown): the pyboard's data pin is 3.3 V, and 0.7 × 5 V = 3.5 V is
 the WS2812's usual logic-high threshold — 3.3 V is marginal, worse over a longer wire or with more pixels.
 Two fixes, either is enough: a diode (or two) in the ring's own 5 V feed, dropping it to ~4.3 V (so 3.3 V
 clears 0.7 × 4.3 V ≈ 3 V comfortably) — cheap, but the ring runs a little dim; or a 74AHCT125 (a 5 V buffer

@@ -63,7 +63,7 @@ Text lines over the USB serial port (no binary, so a stray byte can't look like 
 | `S u0 u1 u2 u3 u4 u5` | Target pulses in µs for servos 0–5, clamped to 800–2200. |
 | `P u0 u1 u2 u3 u4 u5` | Park pulses: where to glide when the PC goes silent. |
 | `O` | Let go: every output off, servos limp. |
-| `L r0 g0 b0 … r11 g11 b11` | The ring's 12 pixels (0–255 each), only if one is wired (version 7+): a display update, doesn't touch the servos, the demo or the latch. |
+| `L r0 g0 b0 … r23 g23 b23` | The ring's 24 pixels (0–255 each; the count is the hello's `leds=`), only if one is wired (version 7+): a display update, doesn't touch the servos, the demo or the latch. |
 | `C palette bright` | The ring's idle animation when nothing is driving it: `palette` is `color` or `red`, `bright` 0–100 % (version 8+). Doesn't touch the servos, the demo, the latch, or the ring while an `L` is still fresh. |
 | `D page data` | One page of the OLED (version 9+): `page` 0–7 (8 pixel rows each), `data` its 128 bytes in base64 (a byte = 8 pixels down, lowest bit on top). A display update like `L`: doesn't touch the servos, the demo or the latch. No `D` for 5 s: the board shows its own text (its state, waiting for simdash). |
 | `H` | Hello: replies `6DOF 9 ch=6`, plus ` pca=missing` without a PCA9685, ` leds=12` with a ring wired, ` oled=128x64` with the OLED on, and ` latched` after a USR stop. |
@@ -86,12 +86,24 @@ the old version 1 firmware or another board, the tab says why and nothing moves.
 
 ## The status ring (version 7, palette version 8)
 
-A WS2812B ring (12 pixels by default, `ring.py`'s `N`) on **SPI2, MOSI only (Y8)**: each WS2812 bit becomes 3
-SPI bits (`0 = 0b100`, `1 = 0b110`) at 3.2 MHz, so the SPI peripheral's own clock does the timing, not a
-hand-tuned software loop — the usual trick for driving these LEDs from a chip with no PIO/RMT peripheral.
-`Y6` (SCK2) and `Y7` (MISO2, repurposed as the OLED's SDA once it's wired — see hardware.md) stay free of the
-ring. **Needs real hardware to confirm the timing is tight enough** (`tests/test_firmware.py` covers the
-buffer/colour maths on the PC, not the SPI bit pattern itself).
+A WS2812B ring (24 pixels, `ring.py`'s `N`) on **SPI2, MOSI only (Y8)**: each WS2812 bit becomes 3
+SPI bits (`0 = 0b100`, `1 = 0b110`); asked for 3.2 MHz, the pyboard gives 2.625 MHz (381 ns a bit: a 0 is high
+381 ns, a 1 762 ns), so the SPI peripheral's own clock does the timing, not a hand-tuned software loop — the
+usual trick for driving these LEDs from a chip with no PIO/RMT peripheral. Confirmed on the real ring
+(2026-12-02), at the pyboard's 3.2 V data level with the ring on 5 V.
+
+**Sharing pins with the OLED (version 10):** SPI2 also takes Y6 (SCK2) and Y7 (MISO2), the OLED's software-SPI
+clock and data. `main.py`'s `ring_write()` turns SPI2 on for each ring frame and back off after, giving Y6/Y7
+back to the OLED as plain outputs and driving Y8 low (a floating DIN reads noise as colours). Switching Y8 over
+leaves a glitch the ring takes as the start of a bit, so every frame starts with 120 zero bytes (~370 µs low, a
+reset) as well as ending with them; without the leading gap, single frames were ignored. A frame takes ~6 ms,
+so the board sends one only when it changed, at most 25 a second, plus the same one every second anyway (a ring
+powered after the board catches up).
+
+**Counters (version 11):** `Q` adds `rl=` (`L` lines taken), `rbad=` (refused: the wrong count, usually bytes
+lost on the way), `ridle=` (idle-animation frames within 5 s of the last `L`: gaps in the stream, or the end
+of a course) and `long=` (lines dropped as too long). simdash sends `L` at most 25 times a second and skips
+repeats (a repeat every 0.25 s as a keepalive).
 
 While simdash is playing a course, an `L` line each tick sets the ring to the car's acceleration direction and
 size (0 = the nose; braking throws it that way, accelerating towards the tail, cornering towards the
@@ -112,7 +124,7 @@ board's own idle animation. simdash sends the current palette and brightness as 
 ## The OLED (version 9)
 
 A 2.42″ SSD1309 (128×64, 1 bit), on software SPI (SCK Y6, data Y7, RES Y3, DC Y4, CS Y5: see hardware.md);
-`OLED = True` in `main.py`, which leaves the status ring off (its SPI2 would take Y6). The board only copies
+`OLED = True` in `main.py` (the status ring shares its pins since version 10, see above). The board only copies
 bytes: simdash (`simdash/oled.py`) draws every screen and sends the pages that changed, at most 10 times a
 second, plus the whole screen every 2 s (a board that restarted catches up). It connects for that without
 arming: the hello and `D` lines only, the servos stay limp until you arm them.
