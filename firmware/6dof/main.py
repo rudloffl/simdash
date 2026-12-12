@@ -32,7 +32,8 @@ from pca9685 import PCA9685
 from oled import Oled
 from ring import Ring
 
-FIRST_CHANNEL = 0               # servos 0-5 on PCA9685 channels FIRST_CHANNEL.. FIRST_CHANNEL+5
+CHANNELS = (15, 14, 13, 12, 11, 10)   # PCA9685 channel of servo 0, 1, ... 5 (the 6DOF tab's numbering). Any order,
+                                # but keep them in one block of 6 (sent as ONE I2C write, all in the same PWM frame)
 MIN_US, MAX_US = 800, 2200      # hard limits whatever the PC or the demo says (MG90 end stops near 600 / 2400)
 RATE_US_PER_MS = 6.0            # slew limit, about an MG90's top speed
 TIMEOUT_MS = 1000               # PC silence before gliding to park
@@ -116,10 +117,18 @@ ring = Ring(ring_write)
 ring.off()
 
 
+CH_FIRST = min(CHANNELS)
+CH_SERVO = [None] * (max(CHANNELS) - CH_FIRST + 1)   # channel offset in the block -> servo
+for _k, _c in enumerate(CHANNELS):
+    CH_SERVO[_c - CH_FIRST] = _k
+if None in CH_SERVO or len(CHANNELS) != len(CH_SERVO):
+    raise ValueError("CHANNELS must be one block of distinct channels")
+
+
 class Out:
     def write(self, us):
         if pca:
-            pca.pulses_us(FIRST_CHANNEL, us)
+            pca.pulses_us(CH_FIRST, [us[CH_SERVO[c]] for c in range(len(CH_SERVO))])
 
     def off(self):
         if pca:

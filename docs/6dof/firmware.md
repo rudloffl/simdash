@@ -192,7 +192,7 @@ Measured on the board (MicroPython 1.9.4, a 109 s lap of Brands Hatch): 50.0 Hz 
 
 | Name | Default | |
 |---|---|---|
-| `FIRST_CHANNEL` | 0 | Servos 0–5 on PCA9685 channels FIRST_CHANNEL… (consecutive, for the single I2C write). |
+| `CHANNELS` | (15, 14, 13, 12, 11, 10) | PCA9685 channel of servos 0–5. Any order, but one block of 6 channels (the six pulses go in one I2C write). |
 | `MIN_US`, `MAX_US` | 800, 2200 | Hard limits whatever the PC sends. MG90s hit their end stops near 600 / 2400 (stall at ~700 mA, stripped gears). |
 | `RATE_US_PER_MS` | 6.0 | Speed limit. |
 | `TIMEOUT_MS` | 1000 | Silence before gliding to park. |

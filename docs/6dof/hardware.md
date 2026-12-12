@@ -37,7 +37,7 @@ Budget beyond what's on hand: roughly €20–30 (supply, capacitor, rod ends, r
 | pyboard **X8** | PCA9685 **OE** | optional: high = all outputs off (hardware kill). Leave it out and OE stays low (enabled) on most breakouts |
 | supply **+** | PCA9685 **V+** terminal | servo power |
 | supply **−** | PCA9685 **GND** terminal | servo ground (the board joins it to the logic GND) |
-| PCA9685 channels **0–5** | servos **0–5** | servo k = PCA9685 channel k, numbered as in the tab |
+| PCA9685 channels **15–10** | servos **0–5** | servo k = PCA9685 channel 15 − k (servos numbered as in the tab); set by `CHANNELS` in main.py |
 
 The status ring, on the pyboard's SPI2 (sharing Y6/Y7 with the OLED below: the firmware hands them over for each frame):
 
