@@ -773,6 +773,9 @@ a.btn:hover { border-color: var(--muted); }
 .mo-leg .shaft { fill: var(--text-2); }
 .mo-leg text { font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .mo-leg .home { opacity: .55; }
+.mo-leg .dim { stroke: var(--text-2); stroke-width: 1; }
+.mo-leg .dim-ext { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.mo-leg .dim-lbl { fill: var(--text-2); font-size: 11px; }
 .mo-wiring svg { width: 100%; height: auto; max-width: 980px; display: block; }
 #mo-state.ok { color: var(--good); } #mo-state.bad { color: var(--critical); }
 /* the wiring drawing follows the page theme when inlined */

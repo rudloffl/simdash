@@ -5285,7 +5285,7 @@ function drawLegSide(d) {
   const COL = { low: "var(--s-throttle)", home: "var(--text-2)", high: "var(--s-brake)" };
   const all = [[0, 0], [-a, 0], [a, 0], [0, a]].concat(...legs.map((l) => [l.A, l.P]));
   const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const x0 = Math.min(...xs) - 30, x1 = Math.max(...xs) + 120, y0 = Math.min(...ys) - (tmin > 0 ? 24 : 8), y1 = Math.max(...ys) + 10;
+  const x0 = Math.min(...xs) - 30, x1 = Math.max(...xs) + 120, y0 = Math.min(...ys) - 30, y1 = Math.max(...ys) + 10;
   const k = Math.min(W / (x1 - x0), Hh / (y1 - y0));
   const ox = (W - k * (x1 - x0)) / 2 - k * x0, oy = (Hh + k * (y1 - y0)) / 2 + k * y0;
   const X = (p) => (ox + k * p[0]).toFixed(1), Y = (p) => (oy - k * p[1]).toFixed(1);
@@ -5326,7 +5326,31 @@ function drawLegSide(d) {
   // pose labels at their joint heights, pushed apart when two heights are close
   labels.sort((p, q) => p.y - q.y).forEach((l, i, arr) => { if (i) l.y = Math.max(l.y, arr[i - 1].y + 14); });
   labels.forEach((l) => out.push(`<text x="${l.x.toFixed(1)}" y="${l.y.toFixed(1)}" fill="${l.c}" dominant-baseline="middle">${l.html}</text>`));
+  // dimension: shaft centre to the platform joint at home (true length; the drawing keeps it)
+  const hl = legs.find((l) => l.name === "home"), f1 = (v) => (+v).toFixed(1);
+  if (hl?.shaft_joint != null) {
+    const P = hl.P, ang = Math.atan2(P[1], P[0]) / rad, off = 9;
+    // on the side away from the horn ball, clear of the rods
+    const nrm = ang + (P[0] * hl.A[1] - P[1] * hl.A[0] > 0 ? -90 : 90);
+    const p0 = at([0, 0], off, nrm), p1 = at(P, off, nrm), m = at([P[0] * 0.35, P[1] * 0.35], off + 6, nrm);
+    let rot = -ang; if (rot < -90) rot += 180; if (rot > 90) rot -= 180;
+    out.push(ln([0, 0], p0, "dim-ext"), ln(P, p1, "dim-ext"),
+      `<line class="dim" x1="${X(p0)}" y1="${Y(p0)}" x2="${X(p1)}" y2="${Y(p1)}" marker-start="url(#mo-dim-a)" marker-end="url(#mo-dim-a)"/>`,
+      `<text class="dim-lbl" x="${X(m)}" y="${Y(m)}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${rot.toFixed(1)} ${X(m)} ${Y(m)})">${f1(hl.shaft_joint)} mm</text>`);
+    // horizontal: from the shaft to the joint, below the shaft (above it the other poses' joints sit in the way)
+    const hy = -14, q0 = [0, hy], q1 = [P[0], hy];
+    out.push(ln([0, 0], [0, hy - 3], "dim-ext"), ln(P, [P[0], hy - 3], "dim-ext"),
+      `<line class="dim" x1="${X(q0)}" y1="${Y(q0)}" x2="${X(q1)}" y2="${Y(q1)}" marker-start="url(#mo-dim-a)" marker-end="url(#mo-dim-a)"/>`,
+      `<text class="dim-lbl" x="${X([P[0] / 2, 0])}" y="${(+Y(q0) + 13).toFixed(1)}" text-anchor="middle">${f1(hl.horiz)} mm</text>`);
+    // vertical: from the shaft's height to the joint, on the joint's outer side
+    const sx = P[0] >= 0 ? 1 : -1, vx = P[0] + sx * 12, v0 = [vx, 0], v1 = [vx, P[1]], vm = [vx + sx * 4, P[1] / 2];
+    out.push(ln([0, 0], [vx + sx * 3, 0], "dim-ext"), ln(P, [vx + sx * 3, P[1]], "dim-ext"),
+      `<line class="dim" x1="${X(v0)}" y1="${Y(v0)}" x2="${X(v1)}" y2="${Y(v1)}" marker-start="url(#mo-dim-a)" marker-end="url(#mo-dim-a)"/>`,
+      `<text class="dim-lbl" x="${X(vm)}" y="${Y(vm)}" text-anchor="middle" transform="rotate(-90 ${X(vm)} ${Y(vm)})">${f1(hl.rise)} mm</text>`);
+  }
   out.push(`<circle class="shaft" cx="${X([0, 0])}" cy="${Y([0, 0])}" r="4"/>`);
+  out.unshift(`<defs><marker id="mo-dim-a" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">`
+    + `<path d="M0,1 L9,5 L0,9" fill="none" stroke="var(--text-2)" stroke-width="1.5"/></marker></defs>`);
   svg.setAttribute("viewBox", `0 0 ${W} ${Hh}`);
   svg.innerHTML = out.join("");
   const say = (l) => `<b style="color:${COL[l.name]}">${l.name === "low" ? "Lowest" : "Highest"} (${l.z > 0 ? "+" : "−"}${Math.abs(l.z)} mm)</b>: `
@@ -5335,7 +5359,10 @@ function drawLegSide(d) {
     + `<br>Seen along servo 0's shaft (all legs do the same in heave). Dotted arc and faint horns: the stroke ends (home ± stroke); a pose that stops before them was stopped by another limit. The angle at each horn ball is `
     + `the horn–rod angle, from the horn's line (dotted) to the rod: 0° = straight on, 90° = ideal, 180° = folded back. `
     + (tmin > 0 ? `Red wedge at each end: where the rod may not go, within ${tmin}° of straight on or of folded back, whichever that end heads for. ` : `Horn–rod limit is 0: no wedge, only the stroke stops it. `)
-    + `The rod also leans sideways out of this plane; it is drawn turned into it so its length and angle read true.`;
+    + `The rod also leans sideways out of this plane; it is drawn turned into it so its length and angle read true.`
+    + (hl?.shaft_joint != null ? `<br>Shaft centre to platform joint at home: <b>${f1(hl.shaft_joint)} mm</b> (true 3D distance; `
+      + `vertical ${f1(hl.rise)} mm, horizontal ${f1(hl.horiz)} mm). In the real platform that horizontal ${f1(hl.horiz)} mm runs `
+      + `${hl.along_shaft >= hl.horiz - 0.1 ? "entirely" : `${f1(hl.along_shaft)} mm`} along the shaft axis; this view turns it into the drawing.` : "");
 }
 
 function renderMotionServos() {

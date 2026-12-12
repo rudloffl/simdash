@@ -708,9 +708,15 @@ def _leg_side(g, L, H):
         if beyond is not None:
             p = {"z": beyond}
             why = why_not(ik(p, g, L, H), g, p)
+        # shaft centre (horn plane) to the platform joint, true 3D: the turn about the horn's line keeps it,
+        # so it is also |P| on the drawing; split into rise and offset along the shaft (out of the drawing)
+        bp = tuple(r["P"][i] - r["B"][i] for i in range(3))
         out.append({"name": name, "z": round(z, 1), "alpha": round(r["alpha"], 1),
                     "trans": round(_angle(horn, rod), 1), "A": [round(c, 2) for c in A],
-                    "P": [round(c, 2) for c in P], "why": why})
+                    "P": [round(c, 2) for c in P], "why": why,
+                    "shaft_joint": round(math.sqrt(sum(c * c for c in bp)), 1), "rise": round(bp[2], 1),
+                    "horiz": round(math.hypot(bp[0], bp[1]), 1),
+                    "along_shaft": round(abs(bp[0] * u[0] + bp[1] * u[1]), 1)})
     return out
 
 
