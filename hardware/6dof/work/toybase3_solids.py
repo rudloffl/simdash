@@ -3,11 +3,11 @@
 #          then here                   QT_QPA_PLATFORM=offscreen freecad.cmd toybase3.py
 # Frame as in toybase/toybase2: nose = +y, z = 0 at the servo shaft axes. All lengths mm. Every number you may
 # want to change is in the PARAMETERS block; the rest follows from them and from geom.json (simdash).
-import json, math, glob, sys
+import json, math, glob, os, sys
 import FreeCAD as App, Part, Mesh
 from FreeCAD import Vector as V
 
-HERE = "/home/laurent/monocoqueclaude/simdash/hardware/6dof"
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # hardware/6dof
 sys.path.insert(0, HERE + "/work")
 G = json.load(open(HERE + "/work/geom.json"))
 g, H0 = G["g"], G["h0"]

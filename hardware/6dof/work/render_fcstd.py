@@ -1,9 +1,9 @@
 # Previews of toybase3.FCStd:  QT_QPA_PLATFORM=offscreen freecad.cmd work/render_fcstd.py
-import sys
-sys.path.insert(0, "/home/laurent/monocoqueclaude/simdash/hardware/6dof/work")
+import os, sys
+W = os.path.dirname(os.path.abspath(__file__)) + "/"   # hardware/6dof/work/
+sys.path.insert(0, W)
 import FreeCAD as App, render
 from FreeCAD import Vector as V
-W = "/home/laurent/monocoqueclaude/simdash/hardware/6dof/work/"
 doc = App.openDocument(W + "../toybase3.FCStd")
 loose = [o.Name for o in doc.Objects if o.TypeId == "Sketcher::SketchObject" and not o.FullyConstrained]
 print("SKETCHES", len([o for o in doc.Objects if o.TypeId == "Sketcher::SketchObject"]), "not fully constrained:", loose)

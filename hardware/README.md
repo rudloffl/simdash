@@ -8,9 +8,11 @@ its own README.
 | Folder | What |
 |---|---|
 | [shaker-mounts](shaker-mounts/README.md) | 3D-printed mounts that hold the bass shakers on the rig (FreeCAD). |
+| [6dof](6dof/NOTES-toybase3.md) | 3D-printed base, lid, LED ring diffuser and platform of the Desk 6DOF (parametric FreeCAD). |
 
-The [Desk 6DOF](../docs/6dof/README.md) parts (base, platform, servo brackets, car mount) will go in
-`hardware/6dof/` the same way once they are designed.
+The [Desk 6DOF](../docs/6dof/README.md) parts are in [6dof](6dof/NOTES-toybase3.md), which doesn't follow the
+conventions below yet: the sources are in the folder itself (`toybase3.FCStd` is the current one), the print
+files (`.3mf`), previews and scripts in `work/`. The car mount is still to be designed.
 
 ## Conventions
 

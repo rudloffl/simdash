@@ -3,11 +3,11 @@
 # FreeCAD (change a cell in Params, or a sketch). Re-running this script OVERWRITES the file.
 #   QT_QPA_PLATFORM=offscreen freecad.cmd toybase3.py
 # Frame as in toybase/toybase2: nose = +y, z = 0 at the servo shaft axes, lengths in mm, angles in degrees.
-import math, re
+import math, os, re
 import FreeCAD as App, Part, Sketcher
 from FreeCAD import Vector as V
 
-HERE = "/home/laurent/monocoqueclaude/simdash/hardware/6dof"
+HERE = os.path.dirname(os.path.abspath(__file__))   # hardware/6dof
 
 # ---------------------------------------------------------------- the spreadsheet
 # (alias, value or formula, note). Formulas use the aliases above them. Inputs first, derived cells after.

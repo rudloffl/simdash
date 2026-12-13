@@ -1,9 +1,9 @@
 # Clearance checks on toybase3.FCStd (the parametric file), with the poses simdash allows (work/geom.json).
 #   QT_QPA_PLATFORM=offscreen freecad.cmd work/check.py
-import json, math, sys
+import json, math, os, sys
 import FreeCAD as App, Part
 from FreeCAD import Vector as V
-HERE = "/home/laurent/monocoqueclaude/simdash/hardware/6dof"
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # hardware/6dof
 sys.path.insert(0, HERE + "/work")
 G = json.load(open(HERE + "/work/geom.json"))
 doc = App.openDocument(HERE + "/toybase3.FCStd")
