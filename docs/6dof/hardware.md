@@ -10,6 +10,7 @@
 | PCA9685 16-channel PWM board | yes | I2C address 0x40 by default. Logic VCC 3.3 V from the pyboard, servo power on the V+ screw terminal. |
 | pyboard v1.1 (MicroPython) | yes | USB serial to the PC; I2C 1 on X9/X10. |
 | 2.42″ OLED, SSD1309, 128×64, SPI (7 pins) | wired | Race screen while driving (firmware 9: gear, position, lap, delta to your best lap; mockup 08), simdash draws it. Data on Y7 through software SPI (the SPI2 hardware can't send on Y7), 3.3 V logic. Shares Y6/Y7 with the status ring's SPI2: the firmware hands them over for each ring frame (version 10). |
+| 6-axis IMU (gyro + accelerometer), I2C: MPU-6050 (GY-521) or ICM-42688 | to get | On the platform, to check its real motion against the commanded pose (lag, overshoot, backlash, roll or pitch that also shifts the platform's centre). Gyro for the rotation rates, accelerometer for the small linear moves (10 mm at 2 Hz ≈ 0.16 g). A few grams, mounted flat at the platform's centre with its axes along the platform's. On I2C 2 (Y9/Y10), its own bus: see the wiring. Not in the firmware yet. |
 | micro-SD card | planned | In the pyboard's own slot. Firmware 6 mounts it at `/sd` (and `SKIPSD` keeps the board from booting off it): whole-race demos, later the track map for the display. |
 | WS2812B RGB LED ring, 24 pixels, 5 V | wired | Status ring (`ring.py`, firmware 10+). While a course plays: a dot of at most 5 pixels pointing where you're thrown, green → yellow → red by g (the `ring_view` setting "position" shows where the platform is instead). During the tab's Envelope / Tilt tours: where the platform is, colour = height (blue low, green home, red high). Otherwise its own rainbow (or a red comet with the `red` palette, for the 1 mm red printed diffuser). Settings `ring_offset` (the pixel under the nose: 12 here) and `ring_reverse` (1: numbered clockwise from above) match it to how it's mounted. Works at the pyboard's 3.2 V data level (see below). |
 | 330 Ω resistor | to get | In series on the ring's DIN, close to the ring: the usual WS2812 protection against a noisy first pixel. |
@@ -68,6 +69,22 @@ The OLED (firmware 9, `oled.py`), on the Y side, away from the PCA9685's pins:
 
 - Keep the module in SPI mode (as sold for SPI: the BS1/BS2 resistors on the back). The I2C mode would also
   work on X9/X10, but a full screen takes ~25 ms at 400 kHz there, longer than a servo tick.
+
+The IMU (planned, not in the firmware yet), on the platform, on the pyboard's second I2C bus:
+
+| IMU pin | pyboard | Why |
+|---|---|---|
+| **SCL** | **Y9** (SCL2) | I2C clock |
+| **SDA** | **Y10** (SDA2) | I2C data |
+| **VCC** | **3V3** | a few mA; a GY-521 also takes 3.3 V on VCC (its regulator passes it) |
+| **GND** | **GND** | ground |
+
+- I2C 2 rather than sharing X9/X10 with the PCA9685: these wires flex with the platform, and a bad contact
+  that hangs the bus would then lose the measurement, not stall the servos. Address 0x68 (AD0 low).
+- The pyboard has no pull-ups on Y9/Y10; most IMU breakouts carry their own 4.7 kΩ, which is enough.
+- Light, soft wires (silicone) up through the middle, with a little slack: they shouldn't pull on the platform.
+- Reading it costs ~0.5 ms per 20 ms tick at 400 kHz; a sensor with a FIFO (ICM-42688) can sample at a few
+  hundred Hz and be emptied once a tick, stamped with the pyboard's clock next to the pulses sent.
 
 - **Never power the servos (or the ring) from the pyboard or USB.** Six MG90s can pull 3–4.5 A when they
   stall or start together, and a bright ring adds up to ~0.7 A more; USB gives 0.5 A and the pyboard's
